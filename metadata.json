@@ -1,0 +1,6 @@
+{
+  "name": "Nedacis Futsal — SMPN 2 Ciamis",
+  "description": "Sistem digital ekstrakurikuler Futsal SMPN 2 Ciamis dengan kartu FUT pemain real-time, absensi barcode, jadwal, pengumuman, dan e-raport PDF.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

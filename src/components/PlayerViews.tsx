@@ -1,0 +1,796 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Calendar,
+  Camera,
+  CheckCircle2,
+  Clock,
+  FileDown,
+  MapPin,
+  Megaphone,
+  QrCode,
+  RefreshCw,
+  TrendingUp,
+  Trophy,
+} from 'lucide-react';
+import type {
+  Announcement,
+  AttendanceRecord,
+  ClubSettings,
+  FutStats,
+  FutsalPosition,
+  Player,
+  SemesterReport,
+  SkillEvaluation,
+  TrainingSchedule,
+} from '../types';
+import { FutCard } from './FutCard';
+import { AttendanceAnalyticsCard, FutRadarChart, OvrTrendChart } from './PerformanceCharts';
+import { QrCameraScanner, QrDisplay } from './QrComponents';
+import { IdCardGenerator } from './IdCardGenerator';
+import { downloadPlayerReportPdf, positionLabel } from '../lib/exportUtils';
+import { apiRequest } from '../lib/api';
+
+export type PlayerTab = 'home' | 'attendance' | 'schedule' | 'report' | 'idcard';
+
+interface PlayerViewsProps {
+  tab: PlayerTab;
+  onChangeTab: (t: PlayerTab) => void;
+  player: Player;
+  allPlayers: Player[];
+  schedules: TrainingSchedule[];
+  attendance: AttendanceRecord[];
+  evaluations: SkillEvaluation[];
+  announcements: Announcement[];
+  reports: SemesterReport[];
+  currentSemester: string;
+  clubSettings: ClubSettings;
+  token: string;
+  onFeedback: (msg: string, isError?: boolean) => void;
+}
+
+export const PlayerViews: React.FC<PlayerViewsProps> = ({
+  tab,
+  onChangeTab,
+  player,
+  allPlayers,
+  schedules,
+  attendance,
+  evaluations,
+  announcements,
+  reports,
+  currentSemester,
+  clubSettings,
+  token,
+  onFeedback,
+}) => {
+  const [scanSubmitting, setScanSubmitting] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [savingPosition, setSavingPosition] = useState(false);
+
+  const playerEvals = useMemo(
+    () => evaluations.filter((e) => e.playerId === player.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [evaluations, player.id]
+  );
+
+  const latestEval = playerEvals[0];
+  const latestDelta = latestEval ? latestEval.newOvr - latestEval.previousOvr : 0;
+
+  const squadCompare = useMemo(() => {
+    const pool =
+      player.position === 'GK'
+        ? allPlayers.filter((p) => p.position === 'GK')
+        : allPlayers.filter((p) => p.position !== 'GK');
+    if (pool.length <= 1) return { stats: undefined, label: '' };
+    const sum = pool.reduce(
+      (acc, p) => ({
+        pac: acc.pac + p.stats.pac,
+        sho: acc.sho + p.stats.sho,
+        pas: acc.pas + p.stats.pas,
+        dri: acc.dri + p.stats.dri,
+        def: acc.def + p.stats.def,
+        phy: acc.phy + p.stats.phy,
+      }),
+      { pac: 0, sho: 0, pas: 0, dri: 0, def: 0, phy: 0 }
+    );
+    const n = pool.length;
+    return {
+      label: player.position === 'GK' ? 'Rata-rata Kiper' : 'Rata-rata Tim',
+      stats: {
+        pac: Math.round(sum.pac / n),
+        sho: Math.round(sum.sho / n),
+        pas: Math.round(sum.pas / n),
+        dri: Math.round(sum.dri / n),
+        def: Math.round(sum.def / n),
+        phy: Math.round(sum.phy / n),
+      },
+    };
+  }, [allPlayers, player.position]);
+
+  const activeSession = schedules.find((s) => s.status === 'berlangsung' && s.activeSessionToken);
+  const myActiveAttendance = activeSession
+    ? attendance.find((a) => a.scheduleId === activeSession.id && a.playerId === player.id)
+    : undefined;
+
+  const myReport = reports.find((r) => r.playerId === player.id && r.semester === currentSemester && r.status === 'final');
+
+  const handleScanSession = async (rawCode: string) => {
+    if (scanSubmitting) return;
+    setScanSubmitting(true);
+    try {
+      const res = await apiRequest<{ schedule: TrainingSchedule }>('/api/attendance/scan-session', {
+        method: 'POST',
+        token,
+        body: { code: rawCode, scheduleId: activeSession?.id },
+      });
+      onFeedback(`Absensi tercatat HADIR untuk "${res.schedule.title}".`);
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal memproses barcode absensi.', true);
+    } finally {
+      setScanSubmitting(false);
+    }
+  };
+
+  const isCustomPhoto =
+    Boolean(player.avatarUrl) &&
+    !player.avatarUrl.startsWith('/src/assets/images/player_avatar_');
+
+  const handleOwnPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onFeedback('Pilih file gambar foto (JPG, PNG, atau WebP).', true);
+      e.target.value = '';
+      return;
+    }
+
+    setUploadingPhoto(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawUrl = String(reader.result || '');
+      const img = new Image();
+      img.onload = async () => {
+        try {
+          const maxDim = 420;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Canvas tidak tersedia.');
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+          await apiRequest<{ player: Player }>('/api/players/me/avatar', {
+            method: 'PATCH',
+            token,
+            body: { avatarUrl: dataUrl },
+          });
+          onFeedback('Foto profil berhasil diperbarui di Kartu FUT & Kartu ID.');
+        } catch (err) {
+          onFeedback(err instanceof Error ? err.message : 'Gagal mengunggah foto profil.', true);
+        } finally {
+          setUploadingPhoto(false);
+        }
+      };
+      img.onerror = () => {
+        setUploadingPhoto(false);
+        onFeedback('File gambar tidak dapat dibaca.', true);
+      };
+      img.src = rawUrl;
+    };
+    reader.onerror = () => {
+      setUploadingPhoto(false);
+      onFeedback('Gagal membaca file gambar.', true);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleResetOwnPhoto = async () => {
+    if (uploadingPhoto) return;
+    setUploadingPhoto(true);
+    try {
+      await apiRequest<{ player: Player }>('/api/players/me/avatar', {
+        method: 'PATCH',
+        token,
+        body: { reset: true },
+      });
+      onFeedback('Foto profil dikembalikan ke avatar default.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal mereset foto profil.', true);
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleOwnPositionChange = async (nextPos: FutsalPosition) => {
+    if (savingPosition || nextPos === player.position) return;
+    setSavingPosition(true);
+    try {
+      const res = await apiRequest<{ player: Player }>('/api/players/me/position', {
+        method: 'PATCH',
+        token,
+        body: { position: nextPos },
+      });
+      onFeedback(
+        nextPos === 'GK'
+          ? `Posisi diubah ke GK (Kiper) · Atribut otomatis menyesuaikan Penjaga Gawang (OVR ${res.player.ovr}).`
+          : `Posisi bermain diubah ke ${nextPos} dan disinkronkan ke semua tampilan.`
+      );
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal mengubah posisi pemain.', true);
+    } finally {
+      setSavingPosition(false);
+    }
+  };
+
+  if (tab === 'home') {
+    return (
+      <div className="space-y-6">
+        {/* Editable Beranda Hero Banner */}
+        <div className="relative h-32 sm:h-40 rounded-2xl overflow-hidden bg-slate-900 text-white border border-slate-800 shadow-sm">
+          <img
+            src={clubSettings.heroImageUrl || '/src/assets/images/hero_futsal_court_1796372631744.jpg'}
+            alt={`Beranda ${clubSettings.teamName}`}
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 w-full h-full object-cover opacity-50"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/70 to-transparent"
+          />
+          <div className="relative z-10 h-full px-5 sm:px-6 flex items-center gap-4">
+            <img
+              src={clubSettings.logoUrl}
+              alt={`Logo ${clubSettings.teamName}`}
+              referrerPolicy="no-referrer"
+              className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border border-amber-400/50 bg-slate-900 shrink-0 shadow-md"
+            />
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold uppercase tracking-widest text-amber-300">
+                {clubSettings.tagline} · {currentSemester}
+              </div>
+              <h1 className="font-display font-extrabold text-xl sm:text-2xl tracking-tight truncate">
+                {clubSettings.teamName}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-200 truncate">{clubSettings.schoolName}</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Live Active Session Banner */}
+        {activeSession && (
+          <div className="rounded-2xl bg-slate-900 text-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-emerald-500/40">
+            <div>
+              <div className="text-xs font-semibold tracking-wider text-emerald-400">
+                SESI LATIHAN SEDANG BERLANGSUNG
+              </div>
+              <h2 className="font-display font-bold text-lg sm:text-xl mt-0.5">{activeSession.title}</h2>
+              <p className="text-xs text-slate-300 mt-1">
+                {activeSession.location} · {activeSession.startTime}–{activeSession.endTime} WIB
+              </p>
+            </div>
+            {myActiveAttendance?.status === 'hadir' ? (
+              <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-sm font-semibold whitespace-nowrap shrink-0">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Sudah Absen Hadir</span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onChangeTab('attendance')}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <QrCode className="w-4 h-4" />
+                <span>Scan Barcode Absensi</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Unified Single-Screen Performance & FUT Card Dashboard */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* FUT Card Column */}
+          <div className="lg:col-span-4 flex flex-col items-center bg-slate-900 rounded-3xl p-6 text-white border border-slate-800">
+            <div className="w-full flex items-center justify-between mb-4">
+              <div>
+                <h2 className="font-display font-bold text-base">Kartu FUT Pemain</h2>
+                <p className="text-xs text-slate-400">Ketuk ikon QR untuk absensi cepat</p>
+              </div>
+              <span className="font-mono text-xs text-amber-300 tabular-nums">NISN {player.nisn}</span>
+            </div>
+
+            <FutCard player={player} clubSettings={clubSettings} deltaOvr={latestDelta} showQrFlip />
+
+            <div className="w-full flex items-center justify-center gap-2 mt-4">
+              <label
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  uploadingPhoto ? 'opacity-60 pointer-events-none' : ''
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>{uploadingPhoto ? 'Menyimpan Foto...' : 'Edit Foto Pemain'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingPhoto}
+                  onChange={handleOwnPhotoUpload}
+                  className="hidden"
+                />
+              </label>
+              {isCustomPhoto && (
+                <button
+                  type="button"
+                  disabled={uploadingPhoto}
+                  onClick={handleResetOwnPhoto}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+
+            <div className="w-full mt-3 pt-3 border-t border-slate-800/80">
+              <label htmlFor="player-own-pos" className="block text-[11px] font-semibold text-slate-400 mb-1.5">
+                Posisi Bermain (Sinkron ke Semua)
+              </label>
+              <select
+                id="player-own-pos"
+                disabled={savingPosition}
+                value={player.position}
+                onChange={(e) => handleOwnPositionChange(e.target.value as FutsalPosition)}
+                className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="GK">GK — Penjaga Gawang (Kiper)</option>
+                <option value="ANC">ANC — Anchor (Bertahan)</option>
+                <option value="FLK">FLK — Flank (Sayap)</option>
+                <option value="PIV">PIV — Pivot (Penyerang)</option>
+              </select>
+              {player.position === 'GK' && (
+                <p className="text-[10px] text-amber-300 mt-1.5">
+                  Mode Kiper aktif: atribut FUT menampilkan DIV, HAN, KIC, REF, SPD, POS.
+                </p>
+              )}
+            </div>
+
+            <div className="w-full grid grid-cols-3 gap-2 mt-4 pt-4 border-t border-slate-800 text-center">
+              <div>
+                <div className="font-mono font-bold text-xl text-white tabular-nums">{player.goals}</div>
+                <div className="text-[11px] text-slate-400">Gol</div>
+              </div>
+              <div>
+                <div className="font-mono font-bold text-xl text-white tabular-nums">{player.assists}</div>
+                <div className="text-[11px] text-slate-400">Assist</div>
+              </div>
+              <div>
+                <div className="font-mono font-bold text-xl text-amber-300 tabular-nums">{player.matchesPlayed}</div>
+                <div className="text-[11px] text-slate-400">Main</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Analytics & Radar Column */}
+          <div className="lg:col-span-8 space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Radar Skill Profile */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-5">
+                <div className="flex items-center justify-between mb-2">
+                  <div>
+                    <h3 className="font-display font-bold text-slate-900 text-base">
+                      {player.position === 'GK' ? 'Profil Skill Penjaga Gawang' : 'Profil Skill Futsal'}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {squadCompare.stats ? `Perbandingan dengan ${squadCompare.label.toLowerCase()}` : `Atribut ${player.position} aktif`}
+                    </p>
+                  </div>
+                  <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
+                    OVR {player.ovr}
+                  </span>
+                </div>
+                <FutRadarChart
+                  stats={player.stats}
+                  position={player.position}
+                  compareStats={squadCompare.stats}
+                  compareLabel={squadCompare.label}
+                />
+              </div>
+
+              {/* Semester Attendance Ring */}
+              <AttendanceAnalyticsCard
+                playerId={player.id}
+                schedules={schedules}
+                attendance={attendance}
+                semester={currentSemester}
+              />
+            </div>
+
+            {/* OVR Progression Chart */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h3 className="font-display font-bold text-slate-900 text-base flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-emerald-600" />
+                    <span>Grafik Perkembangan Rating FUT</span>
+                  </h3>
+                  <p className="text-xs text-slate-500">Pembaruan real-time setelah latihan, sparring, dan tes berkala</p>
+                </div>
+              </div>
+              <OvrTrendChart evaluations={playerEvals} currentOvr={player.ovr} />
+            </div>
+
+            {/* Recent Coach Evaluations */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5">
+              <h3 className="font-display font-bold text-slate-900 text-base mb-3">
+                Catatan Evaluasi Pelatih Terbaru
+              </h3>
+              {playerEvals.length === 0 ? (
+                <p className="text-sm text-slate-500">Belum ada riwayat evaluasi khusus pada semester ini.</p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {playerEvals.slice(0, 3).map((ev) => {
+                    const diff = ev.newOvr - ev.previousOvr;
+                    return (
+                      <div key={ev.id} className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-semibold text-slate-900">{ev.matchTitle}</div>
+                          <div className="text-xs text-slate-500 mt-0.5">
+                            {ev.evaluatorName} · {new Date(ev.createdAt).toLocaleDateString('id-ID')}
+                          </div>
+                          {ev.notes && <p className="text-xs text-slate-700 mt-1">{ev.notes}</p>}
+                        </div>
+                        <div className="font-mono text-sm font-bold tabular-nums shrink-0 text-slate-900">
+                          {ev.previousOvr} → {ev.newOvr}{' '}
+                          <span className={diff >= 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                            ({diff >= 0 ? `+${diff}` : diff})
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'attendance') {
+    const relevantSchedules = schedules.filter((s) => s.status !== 'dibatalkan');
+    const myAttMap = new Map(attendance.filter((a) => a.playerId === player.id).map((a) => [a.scheduleId, a]));
+
+    return (
+      <div className="space-y-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Scan Session Barcode Box */}
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
+            <h2 className="font-display font-bold text-xl text-slate-900">Absensi Barcode Latihan</h2>
+            <p className="text-sm text-slate-500 mt-1">
+              Scan barcode yang ditampilkan pelatih saat sesi latihan aktif dimulai.
+            </p>
+
+            {activeSession ? (
+              <div className="mt-4 space-y-4">
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <div className="text-xs font-semibold text-emerald-800">SESI AKTIF SAAT INI</div>
+                  <div className="font-display font-bold text-base text-slate-900 mt-0.5">{activeSession.title}</div>
+                  <div className="text-xs text-slate-600 mt-0.5">
+                    {activeSession.location} · {activeSession.startTime}–{activeSession.endTime} WIB
+                  </div>
+                </div>
+
+                {myActiveAttendance?.status === 'hadir' ? (
+                  <div className="p-5 rounded-2xl bg-emerald-600 text-white flex items-center gap-3">
+                    <CheckCircle2 className="w-6 h-6 shrink-0" />
+                    <div>
+                      <div className="font-semibold">Kehadiran Anda Sudah Tercatat</div>
+                      <div className="text-xs text-emerald-100 mt-0.5">
+                        Metode: {myActiveAttendance.method === 'barcode_siswa' ? 'Scan Barcode Mandiri' : 'Dicatat Pelatih'} ·{' '}
+                        {new Date(myActiveAttendance.recordedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <QrCameraScanner
+                    onScan={handleScanSession}
+                    placeholder="Atau ketik kode sesi dari pelatih (mis. NDC-A1B2C3)"
+                    submitLabel="Catat Hadir"
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="mt-5 p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+                <QrCode className="w-10 h-10 text-slate-400 mx-auto mb-2" />
+                <p className="font-semibold text-slate-800 text-sm">Belum Ada Sesi Latihan yang Diaktifkan</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Barcode absensi akan tersedia otomatis ketika pelatih mengaktifkan sesi latihan.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Personal QR ID Card for Coach Scan */}
+          <div className="lg:col-span-5 bg-slate-900 text-white rounded-2xl p-6 flex flex-col items-center justify-center text-center">
+            <h3 className="font-display font-bold text-base">QR Identitas Pemain</h3>
+            <p className="text-xs text-slate-400 mt-1 mb-4">
+              Alternatif: tunjukkan kode QR ini agar pelatih dapat memindai kehadiran Anda
+            </p>
+            <div className="bg-white p-3 rounded-2xl">
+              <QrDisplay value={JSON.stringify({ nisn: player.nisn, id: player.id })} size={170} />
+            </div>
+            <div className="mt-4 font-mono text-sm font-bold text-amber-300 tabular-nums">
+              {player.name} · {player.nisn}
+            </div>
+          </div>
+        </div>
+
+        {/* Semester Attendance Analytics + Table */}
+        <AttendanceAnalyticsCard
+          playerId={player.id}
+          schedules={schedules}
+          attendance={attendance}
+          semester={currentSemester}
+        />
+
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200">
+            <h3 className="font-display font-bold text-slate-900 text-base">Riwayat Kehadiran Per Sesi</h3>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 text-xs text-slate-600 border-b border-slate-200">
+                <tr>
+                  <th className="px-5 py-3 font-semibold">Tanggal</th>
+                  <th className="px-5 py-3 font-semibold">Kegiatan</th>
+                  <th className="px-5 py-3 font-semibold">Lokasi</th>
+                  <th className="px-5 py-3 font-semibold">Status</th>
+                  <th className="px-5 py-3 font-semibold">Metode</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {relevantSchedules.map((s) => {
+                  const rec = myAttMap.get(s.id);
+                  const statusLabel = rec ? rec.status.toUpperCase() : s.status === 'terjadwal' ? 'TERJADWAL' : 'BELUM TERCATAT';
+                  const statusColor =
+                    rec?.status === 'hadir'
+                      ? 'text-emerald-700'
+                      : rec?.status === 'izin'
+                        ? 'text-amber-700'
+                        : rec?.status === 'sakit'
+                          ? 'text-sky-700'
+                          : rec?.status === 'alpa'
+                            ? 'text-rose-700'
+                            : 'text-slate-500';
+                  return (
+                    <tr key={s.id} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-3 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">{s.date}</td>
+                      <td className="px-5 py-3 font-medium text-slate-900">{s.title}</td>
+                      <td className="px-5 py-3 text-xs text-slate-500">{s.location}</td>
+                      <td className={`px-5 py-3 font-mono font-bold text-xs ${statusColor}`}>{statusLabel}</td>
+                      <td className="px-5 py-3 text-xs text-slate-500">
+                        {rec ? (rec.method === 'barcode_siswa' ? 'Scan Siswa' : rec.method === 'barcode_pelatih' ? 'Scan Pelatih' : 'Manual') : '-'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'schedule') {
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 space-y-4">
+          <h2 className="font-display font-bold text-xl text-slate-900">Jadwal Latihan & Pertandingan</h2>
+          {schedules.map((s) => (
+            <div key={s.id} className="bg-white border border-slate-200 rounded-2xl p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium text-slate-500">
+                    {s.date} · {s.startTime}–{s.endTime} WIB ·{' '}
+                    <span
+                      className={`font-semibold ${
+                        s.status === 'berlangsung'
+                          ? 'text-emerald-600'
+                          : s.status === 'diubah'
+                            ? 'text-amber-600'
+                            : s.status === 'dibatalkan'
+                              ? 'text-rose-600'
+                              : 'text-slate-700'
+                      }`}
+                    >
+                      {s.status.toUpperCase()}
+                    </span>
+                  </div>
+                  <h3 className="font-display font-bold text-base text-slate-900 mt-1">{s.title}</h3>
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-600">
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                  {s.location}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-slate-400" />
+                  {s.coachName}
+                </span>
+              </div>
+              {s.notes && <p className="mt-2.5 text-xs text-slate-600 bg-slate-50 rounded-xl p-3">{s.notes}</p>}
+            </div>
+          ))}
+        </div>
+
+        <div className="lg:col-span-5 space-y-4">
+          <h2 className="font-display font-bold text-xl text-slate-900 flex items-center gap-2">
+            <Megaphone className="w-5 h-5 text-amber-600" />
+            <span>Papan Pengumuman Tim</span>
+          </h2>
+          {announcements.map((a) => (
+            <div key={a.id} className="bg-white border border-slate-200 rounded-2xl p-5">
+              <div className="text-xs text-slate-500">
+                {a.pinned ? 'Disematkan · ' : ''}
+                {a.category.toUpperCase()} · {new Date(a.createdAt).toLocaleDateString('id-ID')}
+              </div>
+              <h3 className="font-display font-bold text-base text-slate-900 mt-1">{a.title}</h3>
+              <p className="text-sm text-slate-600 mt-2 leading-relaxed whitespace-pre-line">{a.content}</p>
+              <div className="text-xs text-slate-400 mt-3">Oleh {a.authorName}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'idcard') {
+    return (
+      <div className="space-y-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <img
+              src={player.avatarUrl}
+              alt={player.name}
+              referrerPolicy="no-referrer"
+              className="w-12 h-12 rounded-xl object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
+            />
+            <div>
+              <div className="font-display font-bold text-sm text-slate-900">Foto Profil Kartu ID & Kartu FUT</div>
+              <div className="text-xs text-slate-500">
+                Perbarui foto portrait Anda agar langsung tampil di Kartu ID sebelum diunduh.
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <label
+              className={`min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                uploadingPhoto ? 'opacity-60 pointer-events-none' : ''
+              }`}
+            >
+              <Camera className="w-4 h-4" />
+              <span>{uploadingPhoto ? 'Mengunggah...' : 'Ganti Foto'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                disabled={uploadingPhoto}
+                onChange={handleOwnPhotoUpload}
+                className="hidden"
+              />
+            </label>
+            {isCustomPhoto && (
+              <button
+                type="button"
+                disabled={uploadingPhoto}
+                onClick={handleResetOwnPhoto}
+                className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <IdCardGenerator
+          players={[player]}
+          clubSettings={clubSettings}
+          fixedPlayerId={player.id}
+          onFeedback={onFeedback}
+        />
+      </div>
+    );
+  }
+
+  // tab === 'report'
+  return (
+    <div className="space-y-6">
+      <div className="bg-white border border-slate-200 rounded-2xl p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200">
+          <div>
+            <h2 className="font-display font-bold text-xl text-slate-900">Raport Ekstrakurikuler Futsal</h2>
+            <p className="text-sm text-slate-500 mt-0.5">
+              {clubSettings.schoolName} · Semester {currentSemester}
+            </p>
+          </div>
+          {myReport && (
+            <button
+              type="button"
+              onClick={() => downloadPlayerReportPdf(player, myReport, clubSettings)}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>Unduh Laporan Nilai (PDF)</span>
+            </button>
+          )}
+        </div>
+
+        {myReport ? (
+          <div className="pt-6 space-y-6">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-xs text-slate-500">Predikat Raport</div>
+                <div className="font-display font-extrabold text-xl text-emerald-700 mt-1">{myReport.predicate}</div>
+              </div>
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-xs text-slate-500">Kehadiran Semester</div>
+                <div className="font-mono font-bold text-xl text-slate-900 tabular-nums mt-1">
+                  {myReport.attendancePct}% ({myReport.presentCount}/{myReport.totalSessions})
+                </div>
+              </div>
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-xs text-slate-500">Skor FUT Akhir</div>
+                <div className="font-mono font-bold text-xl text-slate-900 tabular-nums mt-1">{myReport.ovrScore} OVR</div>
+              </div>
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-xs text-slate-500">Posisi & Kelas</div>
+                <div className="font-semibold text-sm text-slate-900 mt-1.5">
+                  {positionLabel(player.position)} · {player.className}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200">
+              <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
+                Deskripsi Penilaian Raport Pendidikan
+              </div>
+              <p className="text-sm text-slate-800 leading-relaxed">{myReport.description}</p>
+              <div className="mt-4 pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <span>Dinilai oleh: {myReport.coachName}</span>
+                <span>
+                  Diterbitkan:{' '}
+                  {myReport.publishedAt
+                    ? new Date(myReport.publishedAt).toLocaleDateString('id-ID', {
+                        day: 'numeric',
+                        month: 'long',
+                        year: 'numeric',
+                      })
+                    : '-'}
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="py-12 text-center max-w-md mx-auto">
+            <Trophy className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+            <h3 className="font-display font-bold text-base text-slate-900">Nilai Raport Semester Belum Diterbitkan</h3>
+            <p className="text-sm text-slate-500 mt-1.5">
+              Pelatih sedang merekap kehadiran dan evaluasi performa semester {currentSemester}. Anda akan menerima notifikasi otomatis begitu laporan PDF tersedia.
+            </p>
+            <button
+              type="button"
+              onClick={() => onChangeTab('home')}
+              className="mt-5 min-h-[44px] px-5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700"
+            >
+              Kembali ke Kartu FUT Saya
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
