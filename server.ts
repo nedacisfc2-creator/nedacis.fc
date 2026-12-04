@@ -16,6 +16,7 @@ import {
   mapAttendance,
   mapCoach,
   mapEvaluation,
+  mapGalleryItem,
   mapNotification,
   mapPlayer,
   mapProgram,
@@ -43,9 +44,12 @@ import type {
   AttendanceMethod,
   AttendanceStatus,
   ClubSettings,
+  CoachActivityPhoto,
+  CoachSpecialty,
   EvaluationContext,
   FutStats,
   FutsalPosition,
+  GalleryCategory,
   GradePredicate,
   ScheduleStatus,
   SessionUser,
@@ -181,12 +185,25 @@ app.get('/api/auth/status', (_req, res) => {
     .prepare('SELECT name, nisn, class_name, position FROM players ORDER BY ovr DESC LIMIT 3')
     .all() as Array<{ name: string; nisn: string; class_name: string; position: string }>;
 
+  const gallery = (
+    db.prepare('SELECT * FROM gallery_items ORDER BY event_date DESC, created_at DESC').all() as Array<Record<string, unknown>>
+  ).map(mapGalleryItem);
+
+  const coachProfiles = (
+    db.prepare('SELECT * FROM coaches WHERE active = 1 ORDER BY created_at DESC').all() as Array<Record<string, unknown>>
+  ).map((r) => ({
+    ...mapCoach(r),
+    codeHint: '',
+  }));
+
   const clubSettings = getClubSettings();
   res.json({
     adminNeedsClaim: !isAdminConfigured(),
     playerCount,
     coachCount,
     samplePlayers,
+    gallery,
+    coachProfiles,
     clubSettings,
   });
 });
@@ -251,6 +268,7 @@ app.post('/api/auth/login-coach', (req, res) => {
     role: 'coach',
     name: coach.name,
     coachId: coach.id,
+    coachSpecialty: coach.specialty,
     avatarUrl: coach.avatarUrl,
   };
   const token = createSession(user);
@@ -299,8 +317,20 @@ app.post('/api/auth/logout', requireAuth(), (req, res) => {
 // ---------- BOOTSTRAP DATA ----------
 app.get('/api/bootstrap', requireAuth(), (req: AuthenticatedRequest, res) => {
   const user = req.user!;
-  const players = (db.prepare('SELECT * FROM players ORDER BY ovr DESC, name ASC').all() as Array<Record<string, unknown>>).map(mapPlayer);
-  const coaches = (db.prepare('SELECT * FROM coaches ORDER BY created_at DESC').all() as Array<Record<string, unknown>>).map(mapCoach);
+  const allPlayers = (db.prepare('SELECT * FROM players ORDER BY ovr DESC, name ASC').all() as Array<Record<string, unknown>>).map(mapPlayer);
+  const isGkCoach = user.role === 'coach' && user.coachSpecialty === 'gk';
+  const players = isGkCoach ? allPlayers.filter((p) => p.position === 'GK') : allPlayers;
+
+  const allCoaches = (db.prepare('SELECT * FROM coaches ORDER BY created_at DESC').all() as Array<Record<string, unknown>>).map(mapCoach);
+  const coaches =
+    user.role === 'admin'
+      ? allCoaches
+      : allCoaches.filter((c) => c.active).map((c) => ({ ...c, codeHint: '' }));
+
+  const gallery = (
+    db.prepare('SELECT * FROM gallery_items ORDER BY event_date DESC, created_at DESC').all() as Array<Record<string, unknown>>
+  ).map(mapGalleryItem);
+
   const schedules = (db.prepare('SELECT * FROM schedules ORDER BY date DESC, start_time DESC').all() as Array<Record<string, unknown>>).map(mapSchedule);
   const attendance = (db.prepare('SELECT * FROM attendance ORDER BY recorded_at DESC').all() as Array<Record<string, unknown>>).map(mapAttendance);
   const evaluations = (db.prepare('SELECT * FROM evaluations ORDER BY created_at DESC').all() as Array<Record<string, unknown>>).map(mapEvaluation);
@@ -324,7 +354,8 @@ app.get('/api/bootstrap', requireAuth(), (req: AuthenticatedRequest, res) => {
 
   res.json({
     players,
-    coaches: user.role === 'admin' || user.role === 'coach' ? coaches : [],
+    coaches,
+    gallery,
     schedules,
     programs: user.role === 'admin' || user.role === 'coach' ? programs : [],
     attendance,
@@ -827,6 +858,10 @@ app.patch('/api/players/:id/position', requireAuth(['coach', 'admin']), (req: Au
     return;
   }
   const current = mapPlayer(row);
+  if (req.user?.role === 'coach' && req.user?.coachSpecialty === 'gk' && current.position !== 'GK') {
+    res.status(403).json({ error: 'Pelatih Penjaga Gawang hanya dapat mengelola pemain posisi GK.' });
+    return;
+  }
   const nextOvr = calculateOvr(nextPosition, current.stats);
   const nextAvatarUrl = syncDefaultAvatarForPosition(current.avatarUrl, nextPosition);
   const now = new Date().toISOString();
@@ -917,11 +952,32 @@ app.post('/api/players/import', requireAuth(['admin']), (req, res) => {
   res.json({ inserted, updated, errors });
 });
 
-// ---------- COACHES (ADMIN) ----------
+// ---------- COACHES & BIODATA (ADMIN) ----------
+function broadcastCoachUpdate(coach: ReturnType<typeof mapCoach>) {
+  broadcastEvent('coach:updated', coach, (u) => u.role === 'admin');
+  broadcastEvent('coach:updated', { ...coach, codeHint: '' }, (u) => u.role !== 'admin');
+}
+
 app.post('/api/coaches', requireAuth(['admin']), (req, res) => {
-  const name = String(req.body?.name || '').trim();
-  const title = String(req.body?.title || 'Pelatih Futsal').trim();
+  const name = String(req.body?.name || '').trim().slice(0, 100);
+  const title = String(req.body?.title || 'Pelatih Futsal').trim().slice(0, 100);
+  const specialty: CoachSpecialty = req.body?.specialty === 'gk' ? 'gk' : 'all';
   const accessCode = String(req.body?.accessCode || '').trim();
+  const bio = String(req.body?.bio || '').trim().slice(0, 1000);
+  const license = String(req.body?.license || '').trim().slice(0, 160);
+  const playingHistory = Array.isArray(req.body?.playingHistory)
+    ? req.body.playingHistory.map((s: unknown) => String(s).trim().slice(0, 180)).filter(Boolean).slice(0, 20)
+    : [];
+  const coachingHistory = Array.isArray(req.body?.coachingHistory)
+    ? req.body.coachingHistory.map((s: unknown) => String(s).trim().slice(0, 180)).filter(Boolean).slice(0, 20)
+    : [];
+
+  const rawAvatar = typeof req.body?.avatarUrl === 'string' ? req.body.avatarUrl.trim() : '';
+  if (rawAvatar && !isSafeImageSource(rawAvatar, 950_000)) {
+    res.status(400).json({ error: 'Format atau ukuran foto pelatih tidak valid.' });
+    return;
+  }
+  const avatarUrl = rawAvatar || '/src/assets/images/coach_avatar_head_1796372631848.jpg';
 
   if (!name || accessCode.length < 4) {
     res.status(400).json({ error: 'Nama pelatih dan kode akses (minimal 4 karakter) wajib diisi.' });
@@ -944,12 +1000,28 @@ app.post('/api/coaches', requireAuth(['admin']), (req, res) => {
   const now = new Date().toISOString();
 
   db.prepare(`
-    INSERT INTO coaches (id, name, title, code_hash, code_salt, code_hint, avatar_url, active, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
-  `).run(id, name, title, hash, salt, hint, '/src/assets/images/coach_avatar_head_1796372631848.jpg', now);
+    INSERT INTO coaches (
+      id, name, title, specialty, code_hash, code_salt, code_hint, avatar_url,
+      bio, license, playing_history, coaching_history, activity_photos, active, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 1, ?)
+  `).run(
+    id,
+    name,
+    title,
+    specialty,
+    hash,
+    salt,
+    hint,
+    avatarUrl,
+    bio,
+    license,
+    JSON.stringify(playingHistory),
+    JSON.stringify(coachingHistory),
+    now
+  );
 
   const coach = mapCoach(db.prepare('SELECT * FROM coaches WHERE id = ?').get(id) as Record<string, unknown>);
-  broadcastEvent('coach:updated', coach);
+  broadcastCoachUpdate(coach);
   res.status(201).json({ coach });
 });
 
@@ -964,6 +1036,9 @@ app.patch('/api/coaches/:id', requireAuth(['admin']), (req, res) => {
   if (typeof req.body?.active === 'boolean') {
     db.prepare('UPDATE coaches SET active = ? WHERE id = ?').run(req.body.active ? 1 : 0, id);
   }
+  if (req.body?.specialty === 'gk' || req.body?.specialty === 'all') {
+    db.prepare('UPDATE coaches SET specialty = ? WHERE id = ?').run(req.body.specialty, id);
+  }
   if (typeof req.body?.newCode === 'string' && req.body.newCode.trim().length >= 4) {
     const newCode = req.body.newCode.trim();
     const { hash, salt } = hashSecret(newCode);
@@ -972,7 +1047,182 @@ app.patch('/api/coaches/:id', requireAuth(['admin']), (req, res) => {
   }
 
   const coach = mapCoach(db.prepare('SELECT * FROM coaches WHERE id = ?').get(id) as Record<string, unknown>);
-  broadcastEvent('coach:updated', coach);
+  broadcastCoachUpdate(coach);
+  res.json({ coach });
+});
+
+app.put('/api/coaches/me/profile', requireAuth(['coach']), (req: AuthenticatedRequest, res) => {
+  const coachId = req.user?.coachId;
+  if (!coachId) {
+    res.status(403).json({ error: 'Akun pelatih tidak valid.' });
+    return;
+  }
+  const row = db.prepare('SELECT * FROM coaches WHERE id = ? AND active = 1').get(coachId) as Record<string, unknown> | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Profil pelatih tidak ditemukan atau sudah dinonaktifkan.' });
+    return;
+  }
+  const current = mapCoach(row);
+
+  const name = String(req.body?.name ?? current.name).trim().slice(0, 100);
+  const title = String(req.body?.title ?? current.title).trim().slice(0, 100);
+  const bio = String(req.body?.bio ?? current.bio).trim().slice(0, 1500);
+  const license = String(req.body?.license ?? current.license).trim().slice(0, 200);
+
+  if (!name) {
+    res.status(400).json({ error: 'Nama pelatih wajib diisi.' });
+    return;
+  }
+
+  let avatarUrl = current.avatarUrl;
+  if (typeof req.body?.avatarUrl === 'string') {
+    const trimmed = req.body.avatarUrl.trim();
+    if (!trimmed) {
+      avatarUrl = '/src/assets/images/coach_avatar_head_1796372631848.jpg';
+    } else if (!isSafeImageSource(trimmed, 950_000)) {
+      res.status(400).json({ error: 'Format atau ukuran foto profil pelatih tidak valid.' });
+      return;
+    } else {
+      avatarUrl = trimmed;
+    }
+  }
+
+  const playingHistory = Array.isArray(req.body?.playingHistory)
+    ? req.body.playingHistory.map((s: unknown) => String(s).trim().slice(0, 200)).filter(Boolean).slice(0, 25)
+    : current.playingHistory;
+
+  const coachingHistory = Array.isArray(req.body?.coachingHistory)
+    ? req.body.coachingHistory.map((s: unknown) => String(s).trim().slice(0, 200)).filter(Boolean).slice(0, 25)
+    : current.coachingHistory;
+
+  let activityPhotos: CoachActivityPhoto[] = current.activityPhotos;
+  if (Array.isArray(req.body?.activityPhotos)) {
+    const validated: CoachActivityPhoto[] = [];
+    for (const item of req.body.activityPhotos.slice(0, 24)) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const imgUrl = String(obj.imageUrl || '').trim();
+      if (!isSafeImageSource(imgUrl, 950_000)) {
+        res.status(400).json({ error: 'Salah satu foto kegiatan pelatih tidak valid atau terlalu besar.' });
+        return;
+      }
+      validated.push({
+        id: String(obj.id || uid('cph')).slice(0, 40),
+        imageUrl: imgUrl,
+        caption: String(obj.caption || '').trim().slice(0, 220),
+        date: String(obj.date || '').trim().slice(0, 30),
+      });
+    }
+    activityPhotos = validated;
+  }
+
+  db.prepare(`
+    UPDATE coaches SET
+      name = ?, title = ?, avatar_url = ?, bio = ?, license = ?,
+      playing_history = ?, coaching_history = ?, activity_photos = ?
+    WHERE id = ?
+  `).run(
+    name,
+    title,
+    avatarUrl,
+    bio,
+    license,
+    JSON.stringify(playingHistory),
+    JSON.stringify(coachingHistory),
+    JSON.stringify(activityPhotos),
+    coachId
+  );
+
+  db.prepare('UPDATE sessions SET name = ?, avatar_url = ? WHERE coach_id = ?').run(name, avatarUrl, coachId);
+
+  const coach = mapCoach(db.prepare('SELECT * FROM coaches WHERE id = ?').get(coachId) as Record<string, unknown>);
+  broadcastCoachUpdate(coach);
+  res.json({ coach: { ...coach, codeHint: '' } });
+});
+
+app.put('/api/coaches/:id/profile', requireAuth(['admin']), (req, res) => {
+  const { id } = req.params;
+  const row = db.prepare('SELECT * FROM coaches WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Pelatih tidak ditemukan.' });
+    return;
+  }
+  const current = mapCoach(row);
+
+  const name = String(req.body?.name ?? current.name).trim().slice(0, 100);
+  const title = String(req.body?.title ?? current.title).trim().slice(0, 100);
+  const specialty: CoachSpecialty =
+    req.body?.specialty === 'gk' ? 'gk' : req.body?.specialty === 'all' ? 'all' : current.specialty;
+  const bio = String(req.body?.bio ?? current.bio).trim().slice(0, 1500);
+  const license = String(req.body?.license ?? current.license).trim().slice(0, 200);
+
+  if (!name) {
+    res.status(400).json({ error: 'Nama pelatih wajib diisi.' });
+    return;
+  }
+
+  let avatarUrl = current.avatarUrl;
+  if (typeof req.body?.avatarUrl === 'string') {
+    const trimmed = req.body.avatarUrl.trim();
+    if (!trimmed) {
+      avatarUrl = '/src/assets/images/coach_avatar_head_1796372631848.jpg';
+    } else if (!isSafeImageSource(trimmed, 950_000)) {
+      res.status(400).json({ error: 'Format atau ukuran foto profil pelatih tidak valid.' });
+      return;
+    } else {
+      avatarUrl = trimmed;
+    }
+  }
+
+  const playingHistory = Array.isArray(req.body?.playingHistory)
+    ? req.body.playingHistory.map((s: unknown) => String(s).trim().slice(0, 200)).filter(Boolean).slice(0, 25)
+    : current.playingHistory;
+
+  const coachingHistory = Array.isArray(req.body?.coachingHistory)
+    ? req.body.coachingHistory.map((s: unknown) => String(s).trim().slice(0, 200)).filter(Boolean).slice(0, 25)
+    : current.coachingHistory;
+
+  let activityPhotos: CoachActivityPhoto[] = current.activityPhotos;
+  if (Array.isArray(req.body?.activityPhotos)) {
+    const validated: CoachActivityPhoto[] = [];
+    for (const item of req.body.activityPhotos.slice(0, 24)) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const imgUrl = String(obj.imageUrl || '').trim();
+      if (!isSafeImageSource(imgUrl, 950_000)) {
+        res.status(400).json({ error: 'Salah satu foto kegiatan pelatih tidak valid atau terlalu besar.' });
+        return;
+      }
+      validated.push({
+        id: String(obj.id || uid('cph')).slice(0, 40),
+        imageUrl: imgUrl,
+        caption: String(obj.caption || '').trim().slice(0, 220),
+        date: String(obj.date || '').trim().slice(0, 30),
+      });
+    }
+    activityPhotos = validated;
+  }
+
+  db.prepare(`
+    UPDATE coaches SET
+      name = ?, title = ?, specialty = ?, avatar_url = ?, bio = ?, license = ?,
+      playing_history = ?, coaching_history = ?, activity_photos = ?
+    WHERE id = ?
+  `).run(
+    name,
+    title,
+    specialty,
+    avatarUrl,
+    bio,
+    license,
+    JSON.stringify(playingHistory),
+    JSON.stringify(coachingHistory),
+    JSON.stringify(activityPhotos),
+    id
+  );
+
+  const coach = mapCoach(db.prepare('SELECT * FROM coaches WHERE id = ?').get(id) as Record<string, unknown>);
+  broadcastCoachUpdate(coach);
   res.json({ coach });
 });
 
@@ -980,6 +1230,86 @@ app.delete('/api/coaches/:id', requireAuth(['admin']), (req, res) => {
   const { id } = req.params;
   db.prepare('DELETE FROM coaches WHERE id = ?').run(id);
   broadcastEvent('coach:deleted', { id });
+  res.json({ ok: true });
+});
+
+// ---------- TEAM GALLERY (ADMIN) ----------
+app.post('/api/gallery', requireAuth(['admin']), (req: AuthenticatedRequest, res) => {
+  const title = String(req.body?.title || '').trim().slice(0, 120);
+  const caption = String(req.body?.caption || '').trim().slice(0, 400);
+  const rawCat = String(req.body?.category || 'latihan').trim();
+  const category: GalleryCategory = (['latihan', 'pertandingan', 'prestasi', 'kebersamaan'].includes(rawCat)
+    ? rawCat
+    : 'latihan') as GalleryCategory;
+  const eventDate = String(req.body?.eventDate || new Date().toISOString().slice(0, 10)).trim().slice(0, 20);
+  const imageUrl = String(req.body?.imageUrl || '').trim();
+
+  if (!title) {
+    res.status(400).json({ error: 'Judul foto galeri wajib diisi.' });
+    return;
+  }
+  if (!isSafeImageSource(imageUrl, 950_000)) {
+    res.status(400).json({ error: 'Format atau ukuran foto galeri tidak valid (maksimal 700KB).' });
+    return;
+  }
+
+  const id = uid('gal');
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO gallery_items (id, title, caption, category, event_date, image_url, uploaded_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, title, caption, category, eventDate, imageUrl, req.user!.name, now);
+
+  const item = mapGalleryItem(db.prepare('SELECT * FROM gallery_items WHERE id = ?').get(id) as Record<string, unknown>);
+  broadcastEvent('gallery:created', item);
+  res.status(201).json({ item });
+});
+
+app.put('/api/gallery/:id', requireAuth(['admin']), (req, res) => {
+  const { id } = req.params;
+  const row = db.prepare('SELECT * FROM gallery_items WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Foto galeri tidak ditemukan.' });
+    return;
+  }
+  const current = mapGalleryItem(row);
+  const title = String(req.body?.title ?? current.title).trim().slice(0, 120);
+  const caption = String(req.body?.caption ?? current.caption).trim().slice(0, 400);
+  const rawCat = String(req.body?.category ?? current.category).trim();
+  const category: GalleryCategory = (['latihan', 'pertandingan', 'prestasi', 'kebersamaan'].includes(rawCat)
+    ? rawCat
+    : current.category) as GalleryCategory;
+  const eventDate = String(req.body?.eventDate ?? current.eventDate).trim().slice(0, 20);
+
+  let imageUrl = current.imageUrl;
+  if (typeof req.body?.imageUrl === 'string' && req.body.imageUrl.trim()) {
+    const candidate = req.body.imageUrl.trim();
+    if (!isSafeImageSource(candidate, 950_000)) {
+      res.status(400).json({ error: 'Format atau ukuran foto galeri tidak valid.' });
+      return;
+    }
+    imageUrl = candidate;
+  }
+
+  if (!title) {
+    res.status(400).json({ error: 'Judul foto galeri wajib diisi.' });
+    return;
+  }
+
+  db.prepare(`
+    UPDATE gallery_items SET title = ?, caption = ?, category = ?, event_date = ?, image_url = ?
+    WHERE id = ?
+  `).run(title, caption, category, eventDate, imageUrl, id);
+
+  const item = mapGalleryItem(db.prepare('SELECT * FROM gallery_items WHERE id = ?').get(id) as Record<string, unknown>);
+  broadcastEvent('gallery:updated', item);
+  res.json({ item });
+});
+
+app.delete('/api/gallery/:id', requireAuth(['admin']), (req, res) => {
+  const { id } = req.params;
+  db.prepare('DELETE FROM gallery_items WHERE id = ?').run(id);
+  broadcastEvent('gallery:deleted', { id });
   res.json({ ok: true });
 });
 
@@ -992,6 +1322,10 @@ app.post('/api/players/:id/evaluate', requireAuth(['coach', 'admin']), (req: Aut
     return;
   }
   const player = mapPlayer(row);
+  if (req.user?.role === 'coach' && req.user?.coachSpecialty === 'gk' && player.position !== 'GK') {
+    res.status(403).json({ error: 'Pelatih Penjaga Gawang hanya dapat menilai pemain posisi GK.' });
+    return;
+  }
   const requestedPos = typeof req.body?.position === 'string' ? req.body.position.trim().toUpperCase() : '';
   const nextPosition: FutsalPosition = ['GK', 'ANC', 'FLK', 'PIV'].includes(requestedPos)
     ? (requestedPos as FutsalPosition)
@@ -1364,6 +1698,14 @@ app.post('/api/attendance/mark', requireAuth(['coach', 'admin']), (req: Authenti
     return;
   }
 
+  if (req.user?.role === 'coach' && req.user?.coachSpecialty === 'gk') {
+    const pPosRow = db.prepare('SELECT position FROM players WHERE id = ?').get(playerId) as { position: string } | undefined;
+    if (!pPosRow || pPosRow.position !== 'GK') {
+      res.status(403).json({ error: 'Pelatih Penjaga Gawang hanya dapat mencatat absensi pemain posisi GK.' });
+      return;
+    }
+  }
+
   const now = new Date().toISOString();
   const existing = db.prepare('SELECT id FROM attendance WHERE schedule_id = ? AND player_id = ?').get(scheduleId, playerId) as { id: string } | undefined;
 
@@ -1443,6 +1785,10 @@ app.post('/api/reports/save', requireAuth(['coach', 'admin']), (req: Authenticat
     return;
   }
   const player = mapPlayer(playerRow);
+  if (req.user?.role === 'coach' && req.user?.coachSpecialty === 'gk' && player.position !== 'GK') {
+    res.status(403).json({ error: 'Pelatih Penjaga Gawang hanya dapat mengelola raport pemain posisi GK.' });
+    return;
+  }
 
   if (!description) {
     res.status(400).json({ error: 'Deskripsi nilai raport pendidikan wajib diisi.' });

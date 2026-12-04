@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Award,
   BellRing,
   Camera,
-  Check,
   Copy,
   FileDown,
   FileSpreadsheet,
   Image as ImageIcon,
+  Images,
   KeyRound,
   Megaphone,
   Pencil,
@@ -17,10 +18,12 @@ import {
   Save,
   Send,
   Settings,
+  Shield,
   Sliders,
   Square,
   Trash2,
   Upload,
+  UserCheck,
   UserPlus,
 } from 'lucide-react';
 import type {
@@ -31,9 +34,13 @@ import type {
   AttendanceStatus,
   ClubSettings,
   Coach,
+  CoachActivityPhoto,
+  CoachSpecialty,
   EvaluationContext,
   FutStats,
   FutsalPosition,
+  GalleryCategory,
+  GalleryItem,
   GradePredicate,
   Player,
   SemesterReport,
@@ -47,6 +54,7 @@ import { FutRadarChart, OvrTrendChart } from './PerformanceCharts';
 import { QrCameraScanner, QrDisplay } from './QrComponents';
 import { IdCardGenerator } from './IdCardGenerator';
 import { TrainingProgramStudio } from './TrainingProgramStudio';
+import { CoachBiodataView, GalleryView } from './ShowcaseViews';
 import { apiRequest } from '../lib/api';
 import { calculateFutOvr, getFutAttributesForPosition } from '../lib/futAttributes';
 import {
@@ -59,14 +67,27 @@ import {
   type ParsedImportRow,
 } from '../lib/exportUtils';
 
-export type StaffTab = 'overview' | 'programs' | 'fut' | 'attendance' | 'schedule' | 'report' | 'idcard' | 'admin';
+export type StaffTab =
+  | 'overview'
+  | 'programs'
+  | 'fut'
+  | 'attendance'
+  | 'schedule'
+  | 'report'
+  | 'idcard'
+  | 'gallery'
+  | 'coaches'
+  | 'admin';
 
 interface CoachAdminViewsProps {
   tab: StaffTab;
   onChangeTab: (t: StaffTab) => void;
   role: UserRole;
+  coachId?: string;
+  coachSpecialty?: CoachSpecialty;
   players: Player[];
   coaches: Coach[];
+  gallery: GalleryItem[];
   schedules: TrainingSchedule[];
   programs: TrainingProgram[];
   attendance: AttendanceRecord[];
@@ -88,8 +109,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   tab,
   onChangeTab,
   role,
+  coachId,
+  coachSpecialty,
   players,
   coaches,
+  gallery,
   schedules,
   programs,
   attendance,
@@ -102,9 +126,15 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   token,
   onFeedback,
 }) => {
+  const isGkCoach = role === 'coach' && coachSpecialty === 'gk';
+  const visiblePlayers = useMemo(
+    () => (isGkCoach ? players.filter((p) => p.position === 'GK') : players),
+    [players, isGkCoach]
+  );
+
   // Overview & FUT Evaluation states
-  const [selectedPlayerId, setSelectedPlayerId] = useState<string>(players[0]?.id || '');
-  const selectedPlayer = players.find((p) => p.id === selectedPlayerId) || players[0];
+  const [selectedPlayerId, setSelectedPlayerId] = useState<string>(visiblePlayers[0]?.id || '');
+  const selectedPlayer = visiblePlayers.find((p) => p.id === selectedPlayerId) || visiblePlayers[0];
 
   const [evalStats, setEvalStats] = useState<FutStats | null>(null);
   const [evalPosition, setEvalPosition] = useState<FutsalPosition | null>(null);
@@ -163,11 +193,48 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   const [coachName, setCoachName] = useState('');
   const [coachTitle, setCoachTitle] = useState('Pelatih Futsal');
+  const [coachSpecialtyForm, setCoachSpecialtyForm] = useState<CoachSpecialty>('all');
   const [coachCode, setCoachCode] = useState('');
   const [lastCreatedCoachCode, setLastCreatedCoachCode] = useState<{ name: string; code: string } | null>(null);
 
+  // Admin Coach Biodata Editor states
+  const [editingCoachId, setEditingCoachId] = useState<string | null>(null);
+  const [coachBioForm, setCoachBioForm] = useState<{
+    name: string;
+    title: string;
+    specialty: CoachSpecialty;
+    avatarUrl: string;
+    license: string;
+    bio: string;
+    playingHistoryText: string;
+    coachingHistoryText: string;
+    activityPhotos: CoachActivityPhoto[];
+  }>({
+    name: '',
+    title: '',
+    specialty: 'all',
+    avatarUrl: '',
+    license: '',
+    bio: '',
+    playingHistoryText: '',
+    coachingHistoryText: '',
+    activityPhotos: [],
+  });
+  const [newActCaption, setNewActCaption] = useState('');
+  const [newActDate, setNewActDate] = useState('2026-12-01');
+  const [savingCoachProfile, setSavingCoachProfile] = useState(false);
+
+  // Admin Gallery Management states
+  const [editingGalleryId, setEditingGalleryId] = useState<string | null>(null);
+  const [galTitle, setGalTitle] = useState('');
+  const [galCategory, setGalCategory] = useState<GalleryCategory>('latihan');
+  const [galEventDate, setGalEventDate] = useState('2026-12-01');
+  const [galCaption, setGalCaption] = useState('');
+  const [galImageUrl, setGalImageUrl] = useState('');
+  const [savingGallery, setSavingGallery] = useState(false);
+
   // Admin Club & School Settings state
-  const [adminSubTab, setAdminSubTab] = useState<'players' | 'coaches' | 'settings'>('players');
+  const [adminSubTab, setAdminSubTab] = useState<'players' | 'coaches' | 'gallery' | 'settings'>('players');
   const [settingsForm, setSettingsForm] = useState<ClubSettings>(clubSettings);
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -194,17 +261,20 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   );
 
   const avgSquadOvr = useMemo(() => {
-    if (players.length === 0) return 0;
-    return Math.round(players.reduce((acc, p) => acc + p.ovr, 0) / players.length);
-  }, [players]);
+    if (visiblePlayers.length === 0) return 0;
+    return Math.round(visiblePlayers.reduce((acc, p) => acc + p.ovr, 0) / visiblePlayers.length);
+  }, [visiblePlayers]);
 
   const avgAttendancePct = useMemo(() => {
-    if (players.length === 0 || completedSchedules.length === 0) return 100;
+    if (visiblePlayers.length === 0 || completedSchedules.length === 0) return 100;
     const ids = new Set(completedSchedules.map((s) => s.id));
-    const totalExpected = players.length * completedSchedules.length;
-    const presentTotal = attendance.filter((a) => ids.has(a.scheduleId) && a.status === 'hadir').length;
+    const playerIds = new Set(visiblePlayers.map((p) => p.id));
+    const totalExpected = visiblePlayers.length * completedSchedules.length;
+    const presentTotal = attendance.filter(
+      (a) => ids.has(a.scheduleId) && playerIds.has(a.playerId) && a.status === 'hadir'
+    ).length;
     return Math.round((presentTotal / totalExpected) * 100);
-  }, [players, completedSchedules, attendance]);
+  }, [visiblePlayers, completedSchedules, attendance]);
 
   const getPlayerAttendancePct = (playerId: string, sem = currentSemester) => {
     const semSchedules = schedules.filter((s) => s.semester === sem && (s.status === 'selesai' || s.status === 'berlangsung'));
@@ -568,14 +638,145 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       const res = await apiRequest<{ coach: Coach }>('/api/coaches', {
         method: 'POST',
         token,
-        body: { name: coachName, title: coachTitle, accessCode: coachCode },
+        body: {
+          name: coachName,
+          title: coachTitle,
+          specialty: coachSpecialtyForm,
+          accessCode: coachCode,
+        },
       });
       setLastCreatedCoachCode({ name: res.coach.name, code: coachCode });
       setCoachName('');
       setCoachCode('');
+      setCoachSpecialtyForm('all');
       onFeedback(`Akun pelatih ${res.coach.name} berhasil dibuat.`);
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal membuat akun pelatih.', true);
+    }
+  };
+
+  const resizeImageFile = (file: File, maxDim: number, quality: number, onReady: (dataUrl: string) => void) => {
+    if (!file.type.startsWith('image/')) {
+      onFeedback('Pilih file gambar (JPG, PNG, atau WebP).', true);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawUrl = String(reader.result || '');
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          onReady(canvas.toDataURL('image/jpeg', quality));
+        }
+      };
+      img.onerror = () => onFeedback('File gambar tidak dapat dibaca.', true);
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const openCoachProfileEditor = (c: Coach) => {
+    setEditingCoachId(c.id);
+    setCoachBioForm({
+      name: c.name,
+      title: c.title,
+      specialty: c.specialty || 'all',
+      avatarUrl: c.avatarUrl || '',
+      license: c.license || '',
+      bio: c.bio || '',
+      playingHistoryText: (c.playingHistory || []).join('\n'),
+      coachingHistoryText: (c.coachingHistory || []).join('\n'),
+      activityPhotos: c.activityPhotos || [],
+    });
+    setNewActCaption('');
+  };
+
+  const handleSaveCoachProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCoachId) return;
+    setSavingCoachProfile(true);
+    try {
+      await apiRequest(`/api/coaches/${editingCoachId}/profile`, {
+        method: 'PUT',
+        token,
+        body: {
+          name: coachBioForm.name,
+          title: coachBioForm.title,
+          specialty: coachBioForm.specialty,
+          avatarUrl: coachBioForm.avatarUrl.trim(),
+          license: coachBioForm.license.trim(),
+          bio: coachBioForm.bio.trim(),
+          playingHistory: coachBioForm.playingHistoryText
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          coachingHistory: coachBioForm.coachingHistoryText
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          activityPhotos: coachBioForm.activityPhotos,
+        },
+      });
+      setEditingCoachId(null);
+      onFeedback('Biodata, history, lisensi, dan foto kegiatan pelatih berhasil disimpan.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan biodata pelatih.', true);
+    } finally {
+      setSavingCoachProfile(false);
+    }
+  };
+
+  const handleSaveGalleryItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!galImageUrl.trim()) {
+      onFeedback('Unggah foto kegiatan atau masukkan URL gambar terlebih dahulu.', true);
+      return;
+    }
+    setSavingGallery(true);
+    try {
+      if (editingGalleryId) {
+        await apiRequest(`/api/gallery/${editingGalleryId}`, {
+          method: 'PUT',
+          token,
+          body: {
+            title: galTitle,
+            category: galCategory,
+            eventDate: galEventDate,
+            caption: galCaption,
+            imageUrl: galImageUrl.trim(),
+          },
+        });
+        onFeedback('Foto galeri berhasil diperbarui.');
+      } else {
+        await apiRequest('/api/gallery', {
+          method: 'POST',
+          token,
+          body: {
+            title: galTitle,
+            category: galCategory,
+            eventDate: galEventDate,
+            caption: galCaption,
+            imageUrl: galImageUrl.trim(),
+          },
+        });
+        onFeedback('Foto kegiatan tim berhasil ditambahkan ke Galeri.');
+      }
+      setEditingGalleryId(null);
+      setGalTitle('');
+      setGalCaption('');
+      setGalImageUrl('');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan foto galeri.', true);
+    } finally {
+      setSavingGallery(false);
     }
   };
 
@@ -673,7 +874,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     return (
       <TrainingProgramStudio
         programs={programs}
-        players={players}
+        players={visiblePlayers}
         clubSettings={clubSettings}
         token={token}
         onFeedback={onFeedback}
@@ -686,8 +887,41 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   if (tab === 'idcard') {
     return (
       <IdCardGenerator
-        players={players}
+        players={visiblePlayers}
         clubSettings={clubSettings}
+        onFeedback={onFeedback}
+      />
+    );
+  }
+
+  // ==================== TAB: GALLERY ====================
+  if (tab === 'gallery') {
+    return (
+      <GalleryView
+        items={gallery}
+        clubSettings={clubSettings}
+        canEdit={role === 'admin'}
+        onOpenAdminGallery={() => {
+          setAdminSubTab('gallery');
+          onChangeTab('admin');
+        }}
+      />
+    );
+  }
+
+  // ==================== TAB: COACH BIODATA ====================
+  if (tab === 'coaches') {
+    return (
+      <CoachBiodataView
+        coaches={coaches}
+        clubSettings={clubSettings}
+        canEdit={role === 'admin'}
+        onOpenAdminCoaches={() => {
+          setAdminSubTab('coaches');
+          onChangeTab('admin');
+        }}
+        currentCoachId={role === 'coach' ? coachId : undefined}
+        token={token}
         onFeedback={onFeedback}
       />
     );
@@ -702,7 +936,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     return (
       <div className="space-y-6">
         {/* Editable Beranda Hero Banner */}
-        <div className="relative h-32 sm:h-40 rounded-2xl overflow-hidden bg-slate-900 text-white border border-slate-800 shadow-sm">
+        <div className="relative min-h-[144px] sm:h-40 rounded-2xl overflow-hidden bg-slate-900 text-white border border-slate-800 shadow-sm">
           <img
             src={clubSettings.heroImageUrl || '/src/assets/images/hero_futsal_court_1796372631744.jpg'}
             alt={`Beranda ${clubSettings.teamName}`}
@@ -713,7 +947,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             aria-hidden="true"
             className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/70 to-transparent"
           />
-          <div className="relative z-10 h-full px-5 sm:px-6 flex items-center justify-between gap-4">
+          <div className="relative z-10 h-full p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-4 min-w-0">
               <img
                 src={clubSettings.logoUrl}
@@ -731,30 +965,59 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 <p className="text-xs sm:text-sm text-slate-200 truncate">{clubSettings.schoolName}</p>
               </div>
             </div>
-            {role === 'admin' && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  setAdminSubTab('settings');
-                  onChangeTab('admin');
-                }}
-                className="hidden sm:inline-flex min-h-[38px] px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-xs border border-white/20 text-xs font-semibold text-white items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                onClick={() => onChangeTab('gallery')}
+                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap transition-colors"
               >
-                <Settings className="w-3.5 h-3.5" />
-                <span>Edit Beranda</span>
+                <Images className="w-3.5 h-3.5" />
+                <span>Galeri</span>
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => onChangeTab('coaches')}
+                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-xs border border-white/20 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap transition-colors"
+              >
+                <UserCheck className="w-3.5 h-3.5 text-amber-300" />
+                <span>Biodata Pelatih</span>
+              </button>
+              {role === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminSubTab('settings');
+                    onChangeTab('admin');
+                  }}
+                  className="hidden sm:inline-flex min-h-[38px] px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-xs border border-white/20 text-xs font-semibold text-white items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  <span>Edit Beranda</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
+
+        {isGkCoach && (
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-center gap-3 text-xs sm:text-sm text-amber-950 font-medium">
+            <Shield className="w-5 h-5 text-amber-700 shrink-0" />
+            <span>
+              <strong>Mode Pelatih Penjaga Gawang (GK):</strong> Akun Anda dikhususkan untuk membina posisi kiper—menampilkan pemain dengan posisi <strong>GK</strong> di seluruh dasbor, nilai FUT, absensi, ID Card, dan raport.
+            </span>
+          </div>
+        )}
 
         {/* 4-Column KPI Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-            <div className="text-xs font-medium text-slate-500">Pemain Aktif</div>
-            <div className="font-mono font-bold text-2xl sm:text-3xl text-slate-900 tabular-nums mt-1">
-              {players.filter((p) => p.status === 'aktif').length}
+            <div className="text-xs font-medium text-slate-500">
+              {isGkCoach ? 'Penjaga Gawang (GK)' : 'Pemain Aktif'}
             </div>
-            <div className="text-xs text-slate-400 mt-1">Total {players.length} terdaftar</div>
+            <div className="font-mono font-bold text-2xl sm:text-3xl text-slate-900 tabular-nums mt-1">
+              {visiblePlayers.filter((p) => p.status === 'aktif').length}
+            </div>
+            <div className="text-xs text-slate-400 mt-1">Total {visiblePlayers.length} terdaftar</div>
           </div>
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
             <div className="text-xs font-medium text-slate-500">Rata-rata OVR Skuad</div>
@@ -785,7 +1048,9 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
-                <h2 className="font-display font-bold text-base text-slate-900">Skuad Nedacis Futsal</h2>
+                <h2 className="font-display font-bold text-base text-slate-900">
+                  {isGkCoach ? 'Daftar Penjaga Gawang (GK)' : `Skuad ${clubSettings.teamName}`}
+                </h2>
                 <p className="text-xs text-slate-500">Pilih pemain untuk analisis performa</p>
               </div>
               <button
@@ -800,7 +1065,12 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               </button>
             </div>
             <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
-              {players.map((p) => {
+              {visiblePlayers.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  Belum ada pemain berposisi GK terdaftar.
+                </div>
+              ) : (
+                visiblePlayers.map((p) => {
                 const att = getPlayerAttendancePct(p.id);
                 const isSelected = selectedPlayer?.id === p.id;
                 return (
@@ -826,7 +1096,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     </div>
                   </button>
                 );
-              })}
+              }))}
             </div>
           </div>
 
@@ -884,12 +1154,12 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 id="eval-player-select"
                 value={selectedPlayer?.id || ''}
                 onChange={(e) => {
-                  const p = players.find((item) => item.id === e.target.value);
+                  const p = visiblePlayers.find((item) => item.id === e.target.value);
                   if (p) selectPlayerForEval(p);
                 }}
                 className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900"
               >
-                {players.map((p) => (
+                {visiblePlayers.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} ({p.position} · {p.className} · OVR {p.ovr})
                   </option>
@@ -1198,12 +1468,12 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 </p>
               </div>
               <div className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
-                Hadir: {sessionRecords.filter((r) => r.status === 'hadir').length}/{players.length}
+                Hadir: {sessionRecords.filter((r) => r.status === 'hadir' && visiblePlayers.some((vp) => vp.id === r.playerId)).length}/{visiblePlayers.length}
               </div>
             </div>
 
             <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
-              {players.map((p) => {
+              {visiblePlayers.map((p) => {
                 const rec = recordMap.get(p.id);
                 return (
                   <div key={p.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1263,38 +1533,38 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               <p className="text-xs text-slate-500">Rekap persentase kehadiran seluruh anggota secara otomatis</p>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => exportAttendanceToSpreadsheet(players, schedules, attendance, 'csv')}
-                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                <span>Ekspor CSV</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => exportAttendanceToSpreadsheet(players, schedules, attendance, 'xlsx')}
-                className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white flex items-center gap-1.5"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                <span>Ekspor Excel</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => exportAttendanceToSpreadsheet(visiblePlayers, schedules, attendance, 'csv')}
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Ekspor CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportAttendanceToSpreadsheet(visiblePlayers, schedules, attendance, 'xlsx')}
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white flex items-center gap-1.5"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Ekspor Excel</span>
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs text-slate-600 border-b border-slate-200">
-                <tr>
-                  <th className="px-5 py-3 font-semibold">NISN</th>
-                  <th className="px-5 py-3 font-semibold">Nama Pemain</th>
-                  <th className="px-5 py-3 font-semibold">Kelas</th>
-                  <th className="px-5 py-3 font-semibold text-right">Hadir</th>
-                  <th className="px-5 py-3 font-semibold text-right">Persentase</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {players.map((p) => {
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-slate-50 text-xs text-slate-600 border-b border-slate-200">
+                  <tr>
+                    <th className="px-5 py-3 font-semibold">NISN</th>
+                    <th className="px-5 py-3 font-semibold">Nama Pemain</th>
+                    <th className="px-5 py-3 font-semibold">Kelas</th>
+                    <th className="px-5 py-3 font-semibold text-right">Hadir</th>
+                    <th className="px-5 py-3 font-semibold text-right">Persentase</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visiblePlayers.map((p) => {
                   const att = getPlayerAttendancePct(p.id);
                   return (
                     <tr key={p.id} className="hover:bg-slate-50/70">
@@ -1591,7 +1861,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => downloadCollectiveReportPdf(reportSemester, players, reports, clubSettings)}
+              onClick={() => downloadCollectiveReportPdf(reportSemester, visiblePlayers, reports, clubSettings)}
               className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
             >
               <FileDown className="w-4 h-4" />
@@ -1601,7 +1871,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         </div>
 
         <div className="space-y-3">
-          {players.map((p) => {
+          {visiblePlayers.map((p) => {
             const rep = reports.find((r) => r.semester === reportSemester && r.playerId === p.id);
             const att = getPlayerAttendancePct(p.id, reportSemester);
             const isEditing = editingReportPlayerId === p.id;
@@ -1736,7 +2006,17 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               adminSubTab === 'coaches' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            Akun & Kode Pelatih
+            Akun, Role & Biodata Pelatih
+          </button>
+          <button
+            type="button"
+            onClick={() => setAdminSubTab('gallery')}
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              adminSubTab === 'gallery' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Images className="w-4 h-4" />
+            <span>Galeri Kegiatan Tim</span>
           </button>
           <button
             type="button"
@@ -2305,20 +2585,20 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         </div>
         )}
 
-        {/* Coach Account & Access Code Management */}
+        {/* Coach Account, Role & Biodata Management */}
         {adminSubTab === 'coaches' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-6">
           <div>
             <h2 className="font-display font-bold text-xl text-slate-900 flex items-center gap-2">
               <KeyRound className="w-5 h-5 text-amber-600" />
-              <span>Manajemen Akun & Kode Akses Pelatih</span>
+              <span>Manajemen Akun, Role & Biodata Pelatih</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Buat kode login unik untuk setiap pelatih agar dapat mengakses fitur absensi, evaluasi FUT, dan raport
+              Buat kode login pelatih (termasuk Role Khusus Penjaga Gawang / GK) dan lengkapi biodata, lisensi, history bermain/melatih, serta foto kegiatan pelatih
             </p>
           </div>
 
-          <form onSubmit={handleCreateCoach} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <form onSubmit={handleCreateCoach} className="grid grid-cols-1 sm:grid-cols-5 gap-3">
             <input
               type="text"
               required
@@ -2334,6 +2614,14 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               placeholder="Jabatan (Pelatih Kepala)"
               className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
             />
+            <select
+              value={coachSpecialtyForm}
+              onChange={(e) => setCoachSpecialtyForm(e.target.value as CoachSpecialty)}
+              className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-medium bg-white"
+            >
+              <option value="all">Pelatih Tim (Semua Posisi)</option>
+              <option value="gk">Pelatih Penjaga Gawang (Khusus GK)</option>
+            </select>
             <div className="flex gap-1.5">
               <input
                 type="text"
@@ -2383,6 +2671,259 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             </div>
           )}
 
+          {/* Coach Biodata Profile Editor */}
+          {editingCoachId && (
+            <form onSubmit={handleSaveCoachProfile} className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                <div>
+                  <h3 className="font-display font-bold text-base text-slate-900">
+                    Edit Biodata, Lisensi & History Pelatih: {coachBioForm.name}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Data ini akan tampil pada halaman publik & internal Biodata Pelatih
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingCoachId(null)}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingCoachProfile}
+                    className="min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingCoachProfile ? 'Menyimpan...' : 'Simpan Biodata'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Pelatih</label>
+                  <input
+                    type="text"
+                    required
+                    value={coachBioForm.name}
+                    onChange={(e) => setCoachBioForm((prev) => ({ ...prev, name: e.target.value }))}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Jabatan</label>
+                  <input
+                    type="text"
+                    required
+                    value={coachBioForm.title}
+                    onChange={(e) => setCoachBioForm((prev) => ({ ...prev, title: e.target.value }))}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Role Akun Pelatih</label>
+                  <select
+                    value={coachBioForm.specialty}
+                    onChange={(e) =>
+                      setCoachBioForm((prev) => ({ ...prev, specialty: e.target.value as CoachSpecialty }))
+                    }
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium"
+                  >
+                    <option value="all">Pelatih Tim (Semua Posisi)</option>
+                    <option value="gk">Pelatih Penjaga Gawang (Khusus GK)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Coach Portrait Photo */}
+              <div className="p-4 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-4">
+                <img
+                  src={coachBioForm.avatarUrl || '/src/assets/images/coach_avatar_default_1796372632400.jpg'}
+                  alt="Foto Profil Pelatih"
+                  referrerPolicy="no-referrer"
+                  className="w-20 h-20 rounded-2xl object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
+                />
+                <div className="flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>Unggah Foto Pelatih</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          resizeImageFile(file, 480, 0.86, (dataUrl) => {
+                            setCoachBioForm((prev) => ({ ...prev, avatarUrl: dataUrl }));
+                            onFeedback('Foto profil pelatih siap disimpan.');
+                          });
+                          e.target.value = '';
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                    <span className="text-[11px] text-slate-500">Atau masukkan URL foto di bawah</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={coachBioForm.avatarUrl.startsWith('data:') ? '' : coachBioForm.avatarUrl}
+                    onChange={(e) => setCoachBioForm((prev) => ({ ...prev, avatarUrl: e.target.value }))}
+                    placeholder={
+                      coachBioForm.avatarUrl.startsWith('data:')
+                        ? 'Menggunakan foto profil unggahan'
+                        : 'https://...'
+                    }
+                    className="w-full min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Lisensi Pelatih</label>
+                  <input
+                    type="text"
+                    value={coachBioForm.license}
+                    onChange={(e) => setCoachBioForm((prev) => ({ ...prev, license: e.target.value }))}
+                    placeholder="Contoh: AFC Futsal Level 1 / Lisensi D Nasional"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Biodata Singkat</label>
+                  <input
+                    type="text"
+                    value={coachBioForm.bio}
+                    onChange={(e) => setCoachBioForm((prev) => ({ ...prev, bio: e.target.value }))}
+                    placeholder="Profil singkat, filosofi melatih, atau domisili..."
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    History Bermain (satu riwayat per baris)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={coachBioForm.playingHistoryText}
+                    onChange={(e) => setCoachBioForm((prev) => ({ ...prev, playingHistoryText: e.target.value }))}
+                    placeholder={'2016-2019 · Klub Futsal Kabupaten Ciamis\n2020-2022 · Liga Futsal Nusantara Regional Jabar'}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    History Melatih (satu riwayat per baris)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={coachBioForm.coachingHistoryText}
+                    onChange={(e) => setCoachBioForm((prev) => ({ ...prev, coachingHistoryText: e.target.value }))}
+                    placeholder={'2023-2025 · Pelatih Akademi Futsal Priangan\n2025-Sekarang · Pelatih SMPN 2 Ciamis'}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* Coach Activity Photos */}
+              <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">Foto-Foto Kegiatan Pelatih</div>
+                    <div className="text-xs text-slate-500">Tambahkan dokumentasi sesi latihan, turnamen, atau workshop kepelatihan</div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Keterangan Foto</label>
+                    <input
+                      type="text"
+                      value={newActCaption}
+                      onChange={(e) => setNewActCaption(e.target.value)}
+                      placeholder="Mis. Coaching Clinic Penjaga Gawang"
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Tanggal</label>
+                    <input
+                      type="date"
+                      value={newActDate}
+                      onChange={(e) => setNewActDate(e.target.value)}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-mono"
+                    />
+                  </div>
+                  <label className="min-h-[38px] px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
+                    <Plus className="w-4 h-4" />
+                    <span>Pilih & Tambah Foto Kegiatan</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        resizeImageFile(file, 960, 0.84, (dataUrl) => {
+                          const newItem: CoachActivityPhoto = {
+                            id: `cph-${Date.now()}`,
+                            imageUrl: dataUrl,
+                            caption: newActCaption.trim() || 'Dokumentasi Kegiatan Pelatih',
+                            date: newActDate,
+                          };
+                          setCoachBioForm((prev) => ({
+                            ...prev,
+                            activityPhotos: [newItem, ...prev.activityPhotos],
+                          }));
+                          setNewActCaption('');
+                          onFeedback('Foto kegiatan ditambahkan. Klik Simpan Biodata untuk menyimpan permanen.');
+                        });
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {coachBioForm.activityPhotos.length > 0 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                    {coachBioForm.activityPhotos.map((ph) => (
+                      <div key={ph.id} className="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
+                        <img
+                          src={ph.imageUrl}
+                          alt={ph.caption}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-24 object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCoachBioForm((prev) => ({
+                              ...prev,
+                              activityPhotos: prev.activityPhotos.filter((item) => item.id !== ph.id),
+                            }))
+                          }
+                          className="absolute top-1.5 right-1.5 p-1 rounded-lg bg-rose-600 text-white hover:bg-rose-700"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                        <div className="p-2">
+                          <div className="text-[11px] font-semibold text-slate-800 line-clamp-1">{ph.caption}</div>
+                          <div className="text-[10px] font-mono text-slate-500">{ph.date}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </form>
+          )}
+
           <div className="divide-y divide-slate-100 border-t border-slate-200">
             {coaches.length === 0 ? (
               <p className="py-6 text-center text-sm text-slate-500">
@@ -2391,16 +2932,62 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             ) : (
               coaches.map((c) => (
                 <div key={c.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="font-semibold text-sm text-slate-900">{c.name}</div>
-                    <div className="text-xs text-slate-500">
-                      {c.title} · Petunjuk Kode: <span className="font-mono">{c.codeHint}</span> ·{' '}
-                      <span className={c.active ? 'text-emerald-700 font-semibold' : 'text-rose-600 font-semibold'}>
-                        {c.active ? 'Aktif' : 'Nonaktif'}
-                      </span>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={c.avatarUrl}
+                      alt={c.name}
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-11 rounded-xl object-cover object-top border border-slate-200 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-sm text-slate-900">{c.name}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
+                            c.specialty === 'gk'
+                              ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {c.specialty === 'gk' ? 'Khusus Kiper (GK)' : 'Semua Posisi'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        {c.title} · Lisensi: {c.license || '-'} · Kode: <span className="font-mono">{c.codeHint}</span> ·{' '}
+                        <span className={c.active ? 'text-emerald-700 font-semibold' : 'text-rose-600 font-semibold'}>
+                          {c.active ? 'Aktif' : 'Nonaktif'}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openCoachProfileEditor(c)}
+                      className="min-h-[36px] px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit Biodata</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextSpec: CoachSpecialty = c.specialty === 'gk' ? 'all' : 'gk';
+                        await apiRequest(`/api/coaches/${c.id}`, {
+                          method: 'PATCH',
+                          token,
+                          body: { specialty: nextSpec },
+                        });
+                        onFeedback(
+                          nextSpec === 'gk'
+                            ? `${c.name} diubah ke Role Pelatih Penjaga Gawang (GK).`
+                            : `${c.name} diubah ke Pelatih Semua Posisi.`
+                        );
+                      }}
+                      className="min-h-[36px] px-3 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-900"
+                    >
+                      {c.specialty === 'gk' ? 'Jadikan Pelatih Umum' : 'Set Role Kiper (GK)'}
+                    </button>
                     <button
                       type="button"
                       onClick={async () => {
@@ -2431,6 +3018,196 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             )}
           </div>
         </div>
+        )}
+
+        {/* Admin Gallery Management */}
+        {adminSubTab === 'gallery' && (
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-6">
+            <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display font-bold text-xl text-slate-900 flex items-center gap-2">
+                  <Images className="w-5 h-5 text-emerald-600" />
+                  <span>Manajemen Galeri Foto Kegiatan Tim</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Foto kegiatan tim futsal yang ditambahkan di sini akan tampil pada tombol Galeri di Halaman Login, Akun Siswa, dan Akun Pelatih
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onChangeTab('gallery')}
+                className="min-h-[38px] px-4 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 whitespace-nowrap"
+              >
+                Lihat Halaman Galeri →
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveGalleryItem} className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+              <div className="font-display font-bold text-sm text-slate-900">
+                {editingGalleryId ? 'Edit Foto Kegiatan' : 'Tambah Foto Kegiatan Baru'}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={galTitle}
+                  onChange={(e) => setGalTitle(e.target.value)}
+                  placeholder="Judul Foto / Kegiatan"
+                  className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                />
+                <select
+                  value={galCategory}
+                  onChange={(e) => setGalCategory(e.target.value as GalleryCategory)}
+                  className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                >
+                  <option value="latihan">Latihan Tim</option>
+                  <option value="pertandingan">Pertandingan / Sparring</option>
+                  <option value="prestasi">Prestasi / Trofi</option>
+                  <option value="kebersamaan">Kebersamaan Tim</option>
+                </select>
+                <input
+                  type="date"
+                  value={galEventDate}
+                  onChange={(e) => setGalEventDate(e.target.value)}
+                  className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono"
+                />
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-4">
+                <div className="w-full sm:w-40 h-24 rounded-xl overflow-hidden border border-slate-200 bg-slate-900 flex items-center justify-center shrink-0">
+                  {galImageUrl ? (
+                    <img
+                      src={galImageUrl}
+                      alt="Pratinjau Galeri"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <ImageIcon className="w-7 h-7 text-slate-500" />
+                  )}
+                </div>
+                <div className="flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>Unggah Foto Kegiatan</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          resizeImageFile(file, 1280, 0.85, (dataUrl) => {
+                            setGalImageUrl(dataUrl);
+                            onFeedback('Foto kegiatan siap disimpan ke galeri.');
+                          });
+                          e.target.value = '';
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                    <span className="text-[11px] text-slate-500">Atau masukkan URL foto https://...</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={galImageUrl.startsWith('data:') ? '' : galImageUrl}
+                    onChange={(e) => setGalImageUrl(e.target.value)}
+                    placeholder={galImageUrl.startsWith('data:') ? 'Menggunakan foto terunggah dari perangkat' : 'https://...'}
+                    className="w-full min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-xs"
+                  />
+                </div>
+              </div>
+
+              <textarea
+                rows={2}
+                value={galCaption}
+                onChange={(e) => setGalCaption(e.target.value)}
+                placeholder="Keterangan / deskripsi singkat kegiatan..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+              />
+
+              <div className="flex justify-end gap-2">
+                {editingGalleryId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingGalleryId(null);
+                      setGalTitle('');
+                      setGalCaption('');
+                      setGalImageUrl('');
+                    }}
+                    className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                  >
+                    Batal Edit
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingGallery}
+                  className="min-h-[40px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingGallery ? 'Menyimpan...' : editingGalleryId ? 'Perbarui Foto' : 'Simpan ke Galeri'}</span>
+                </button>
+              </div>
+            </form>
+
+            {gallery.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-500">Belum ada foto dalam galeri tim.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {gallery.map((item) => (
+                  <div key={item.id} className="rounded-2xl border border-slate-200 overflow-hidden bg-white flex flex-col">
+                    <div className="aspect-[16/10] bg-slate-900 relative">
+                      <img
+                        src={item.imageUrl}
+                        alt={item.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-[10px] font-bold uppercase text-amber-300">
+                        {item.category}
+                      </span>
+                    </div>
+                    <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-sm text-slate-900 line-clamp-1">{item.title}</div>
+                        <div className="text-[11px] font-mono text-slate-400 mt-0.5">{item.eventDate}</div>
+                        {item.caption && <p className="text-xs text-slate-600 mt-1 line-clamp-2">{item.caption}</p>}
+                      </div>
+                      <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingGalleryId(item.id);
+                            setGalTitle(item.title);
+                            setGalCategory(item.category);
+                            setGalEventDate(item.eventDate);
+                            setGalCaption(item.caption);
+                            setGalImageUrl(item.imageUrl);
+                          }}
+                          className="min-h-[34px] px-3 py-1 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiRequest(`/api/gallery/${item.id}`, { method: 'DELETE', token });
+                            onFeedback('Foto kegiatan dihapus dari galeri.');
+                          }}
+                          className="min-h-[34px] px-2.5 py-1 rounded-lg border border-rose-200 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
     );

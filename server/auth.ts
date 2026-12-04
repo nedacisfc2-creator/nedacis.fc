@@ -87,12 +87,29 @@ export function getSessionByToken(token: string): SessionUser | null {
     db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
     return null;
   }
+
+  const role = row.role as UserRole;
+  const coachId = row.coach_id ? String(row.coach_id) : undefined;
+  let coachSpecialty: SessionUser['coachSpecialty'];
+
+  if (role === 'coach' && coachId) {
+    const coachRow = db
+      .prepare('SELECT specialty, active FROM coaches WHERE id = ?')
+      .get(coachId) as { specialty?: string; active?: number } | undefined;
+    if (!coachRow || Number(coachRow.active) !== 1) {
+      db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+      return null;
+    }
+    coachSpecialty = coachRow.specialty === 'gk' ? 'gk' : 'all';
+  }
+
   return {
     userKey: String(row.user_key),
-    role: row.role as UserRole,
+    role,
     name: String(row.name),
     playerId: row.player_id ? String(row.player_id) : undefined,
-    coachId: row.coach_id ? String(row.coach_id) : undefined,
+    coachId,
+    coachSpecialty,
     nisn: row.nisn ? String(row.nisn) : undefined,
     avatarUrl: row.avatar_url ? String(row.avatar_url) : undefined,
   };

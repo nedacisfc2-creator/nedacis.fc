@@ -1,23 +1,25 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Calendar,
   Camera,
   CheckCircle2,
   Clock,
   FileDown,
+  Images,
   MapPin,
   Megaphone,
   QrCode,
   RefreshCw,
   TrendingUp,
   Trophy,
+  UserCheck,
 } from 'lucide-react';
 import type {
   Announcement,
   AttendanceRecord,
   ClubSettings,
-  FutStats,
+  Coach,
   FutsalPosition,
+  GalleryItem,
   Player,
   SemesterReport,
   SkillEvaluation,
@@ -27,16 +29,19 @@ import { FutCard } from './FutCard';
 import { AttendanceAnalyticsCard, FutRadarChart, OvrTrendChart } from './PerformanceCharts';
 import { QrCameraScanner, QrDisplay } from './QrComponents';
 import { IdCardGenerator } from './IdCardGenerator';
+import { CoachBiodataView, GalleryView } from './ShowcaseViews';
 import { downloadPlayerReportPdf, positionLabel } from '../lib/exportUtils';
 import { apiRequest } from '../lib/api';
 
-export type PlayerTab = 'home' | 'attendance' | 'schedule' | 'report' | 'idcard';
+export type PlayerTab = 'home' | 'attendance' | 'schedule' | 'report' | 'idcard' | 'gallery' | 'coaches';
 
 interface PlayerViewsProps {
   tab: PlayerTab;
   onChangeTab: (t: PlayerTab) => void;
   player: Player;
   allPlayers: Player[];
+  coaches: Coach[];
+  gallery: GalleryItem[];
   schedules: TrainingSchedule[];
   attendance: AttendanceRecord[];
   evaluations: SkillEvaluation[];
@@ -53,6 +58,8 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
   onChangeTab,
   player,
   allPlayers,
+  coaches,
+  gallery,
   schedules,
   attendance,
   evaluations,
@@ -229,7 +236,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
     return (
       <div className="space-y-6">
         {/* Editable Beranda Hero Banner */}
-        <div className="relative h-32 sm:h-40 rounded-2xl overflow-hidden bg-slate-900 text-white border border-slate-800 shadow-sm">
+        <div className="relative min-h-[144px] sm:h-40 rounded-2xl overflow-hidden bg-slate-900 text-white border border-slate-800 shadow-sm">
           <img
             src={clubSettings.heroImageUrl || '/src/assets/images/hero_futsal_court_1796372631744.jpg'}
             alt={`Beranda ${clubSettings.teamName}`}
@@ -240,21 +247,42 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
             aria-hidden="true"
             className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/70 to-transparent"
           />
-          <div className="relative z-10 h-full px-5 sm:px-6 flex items-center gap-4">
-            <img
-              src={clubSettings.logoUrl}
-              alt={`Logo ${clubSettings.teamName}`}
-              referrerPolicy="no-referrer"
-              className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border border-amber-400/50 bg-slate-900 shrink-0 shadow-md"
-            />
-            <div className="min-w-0">
-              <div className="text-[11px] font-semibold uppercase tracking-widest text-amber-300">
-                {clubSettings.tagline} · {currentSemester}
+          <div className="relative z-10 h-full p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0">
+              <img
+                src={clubSettings.logoUrl}
+                alt={`Logo ${clubSettings.teamName}`}
+                referrerPolicy="no-referrer"
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border border-amber-400/50 bg-slate-900 shrink-0 shadow-md"
+              />
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold uppercase tracking-widest text-amber-300">
+                  {clubSettings.tagline} · {currentSemester}
+                </div>
+                <h1 className="font-display font-extrabold text-xl sm:text-2xl tracking-tight truncate">
+                  {clubSettings.teamName}
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-200 truncate">{clubSettings.schoolName}</p>
               </div>
-              <h1 className="font-display font-extrabold text-xl sm:text-2xl tracking-tight truncate">
-                {clubSettings.teamName}
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-200 truncate">{clubSettings.schoolName}</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onChangeTab('gallery')}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors"
+              >
+                <Images className="w-3.5 h-3.5" />
+                <span>Galeri</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTab('coaches')}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-xs border border-white/25 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              >
+                <UserCheck className="w-3.5 h-3.5 text-amber-300" />
+                <span>Biodata Pelatih</span>
+              </button>
             </div>
           </div>
         </div>
@@ -704,6 +732,14 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
         />
       </div>
     );
+  }
+
+  if (tab === 'gallery') {
+    return <GalleryView items={gallery} clubSettings={clubSettings} />;
+  }
+
+  if (tab === 'coaches') {
+    return <CoachBiodataView coaches={coaches} clubSettings={clubSettings} />;
   }
 
   // tab === 'report'

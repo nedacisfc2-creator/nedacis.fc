@@ -8,8 +8,12 @@ import type {
   AttendanceRecord,
   ClubSettings,
   Coach,
+  CoachActivityPhoto,
+  CoachSpecialty,
   FutStats,
   FutsalPosition,
+  GalleryCategory,
+  GalleryItem,
   Player,
   SemesterReport,
   SkillEvaluation,
@@ -77,11 +81,28 @@ db.exec(`
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     title TEXT NOT NULL,
+    specialty TEXT NOT NULL DEFAULT 'all',
     code_hash TEXT NOT NULL,
     code_salt TEXT NOT NULL,
     code_hint TEXT NOT NULL,
     avatar_url TEXT NOT NULL,
+    bio TEXT NOT NULL DEFAULT '',
+    license TEXT NOT NULL DEFAULT '',
+    playing_history TEXT NOT NULL DEFAULT '[]',
+    coaching_history TEXT NOT NULL DEFAULT '[]',
+    activity_photos TEXT NOT NULL DEFAULT '[]',
     active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS gallery_items (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    caption TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'latihan',
+    event_date TEXT NOT NULL,
+    image_url TEXT NOT NULL,
+    uploaded_by TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
 
@@ -195,11 +216,31 @@ db.exec(`
   );
 `);
 
-// Safe migration if schedules existed without program_id
+// Safe migrations for existing SQLite databases
 try {
   const cols = db.prepare('PRAGMA table_info(schedules)').all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === 'program_id')) {
     db.exec('ALTER TABLE schedules ADD COLUMN program_id TEXT;');
+  }
+} catch {
+  // ignore
+}
+
+try {
+  const coachCols = db.prepare('PRAGMA table_info(coaches)').all() as Array<{ name: string }>;
+  const existing = new Set(coachCols.map((c) => c.name));
+  const migrations: Array<[string, string]> = [
+    ['specialty', "TEXT NOT NULL DEFAULT 'all'"],
+    ['bio', "TEXT NOT NULL DEFAULT ''"],
+    ['license', "TEXT NOT NULL DEFAULT ''"],
+    ['playing_history', "TEXT NOT NULL DEFAULT '[]'"],
+    ['coaching_history', "TEXT NOT NULL DEFAULT '[]'"],
+    ['activity_photos', "TEXT NOT NULL DEFAULT '[]'"],
+  ];
+  for (const [col, def] of migrations) {
+    if (!existing.has(col)) {
+      db.exec(`ALTER TABLE coaches ADD COLUMN ${col} ${def};`);
+    }
   }
 } catch {
   // ignore
@@ -292,13 +333,68 @@ export function mapPlayer(row: Record<string, unknown>): Player {
 }
 
 export function mapCoach(row: Record<string, unknown>): Coach {
+  let playingHistory: string[] = [];
+  let coachingHistory: string[] = [];
+  let activityPhotos: CoachActivityPhoto[] = [];
+  try {
+    const parsed = JSON.parse(String(row.playing_history || '[]'));
+    if (Array.isArray(parsed)) playingHistory = parsed.map((x) => String(x));
+  } catch {
+    playingHistory = [];
+  }
+  try {
+    const parsed = JSON.parse(String(row.coaching_history || '[]'));
+    if (Array.isArray(parsed)) coachingHistory = parsed.map((x) => String(x));
+  } catch {
+    coachingHistory = [];
+  }
+  try {
+    const parsed = JSON.parse(String(row.activity_photos || '[]'));
+    if (Array.isArray(parsed)) {
+      activityPhotos = parsed
+        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+        .map((x) => ({
+          id: String(x.id || uid('cph')),
+          imageUrl: String(x.imageUrl || ''),
+          caption: String(x.caption || ''),
+          date: String(x.date || ''),
+        }))
+        .filter((x) => Boolean(x.imageUrl));
+    }
+  } catch {
+    activityPhotos = [];
+  }
+
   return {
     id: String(row.id),
     name: String(row.name),
     title: String(row.title),
+    specialty: (row.specialty === 'gk' ? 'gk' : 'all') as CoachSpecialty,
     codeHint: String(row.code_hint),
     avatarUrl: String(row.avatar_url),
+    bio: String(row.bio ?? ''),
+    license: String(row.license ?? ''),
+    playingHistory,
+    coachingHistory,
+    activityPhotos,
     active: Number(row.active) === 1,
+    createdAt: String(row.created_at),
+  };
+}
+
+export function mapGalleryItem(row: Record<string, unknown>): GalleryItem {
+  const cat = String(row.category || 'latihan');
+  const category: GalleryCategory = (['latihan', 'pertandingan', 'prestasi', 'kebersamaan'].includes(cat)
+    ? cat
+    : 'latihan') as GalleryCategory;
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    caption: String(row.caption ?? ''),
+    category,
+    eventDate: String(row.event_date),
+    imageUrl: String(row.image_url),
+    uploadedBy: String(row.uploaded_by),
     createdAt: String(row.created_at),
   };
 }
@@ -567,6 +663,46 @@ function seedTrainingPrograms(): void {
   );
 }
 
+function seedGalleryItems(): void {
+  const cnt = (db.prepare('SELECT COUNT(*) as cnt FROM gallery_items').get() as { cnt: number }).cnt;
+  if (cnt > 0) return;
+  const now = new Date().toISOString();
+  const insert = db.prepare(`
+    INSERT INTO gallery_items (id, title, caption, category, event_date, image_url, uploaded_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insert.run(
+    uid('gal'),
+    'Latihan Taktik & Rotasi Diamond 1-2-1',
+    'Sesi latihan sore tim inti Nedacis Futsal di lapangan SMPN 2 Ciamis menjelang Liga Pelajar.',
+    'latihan',
+    '2026-11-24',
+    '/src/assets/images/hero_futsal_court_1796372631744.jpg',
+    'Administrator',
+    now
+  );
+  insert.run(
+    uid('gal'),
+    'Program Khusus Penjaga Gawang (GK)',
+    'Latihan refleks jarak dekat, diving, dan distribusi bola cepat bagi kiper skuad utama & junior.',
+    'latihan',
+    '2026-11-26',
+    '/src/assets/images/player_avatar_keeper_1796372632249.jpg',
+    'Administrator',
+    now
+  );
+  insert.run(
+    uid('gal'),
+    'Sparring Kemenangan 4-2 di GOR Galuh Taruna',
+    'Momen pertandingan persahabatan antarsekolah Kabupaten Ciamis dengan performa tajam lini serang.',
+    'pertandingan',
+    '2026-11-21',
+    '/src/assets/images/player_avatar_striker_1796372632093.jpg',
+    'Administrator',
+    now
+  );
+}
+
 function seedInitialData(): void {
   if (!getSetting('current_semester')) {
     setSetting('current_semester', DEFAULT_SEMESTER);
@@ -576,6 +712,7 @@ function seedInitialData(): void {
   }
 
   seedTrainingPrograms();
+  seedGalleryItems();
 
   if (!getSetting('gk_attr_migrated_v1')) {
     const gkRows = db.prepare("SELECT * FROM players WHERE position = 'GK'").all() as Array<Record<string, unknown>>;

@@ -1,8 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Eye, EyeOff, KeyRound, ShieldCheck, UserCheck, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Eye,
+  EyeOff,
+  Images,
+  KeyRound,
+  ShieldCheck,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { ClubFooter } from './ClubFooter';
-import type { ClubSettings, SessionUser, UserRole } from '../types';
+import { CoachBiodataView, GalleryView } from './ShowcaseViews';
+import type { ClubSettings, Coach, GalleryItem, SessionUser, UserRole } from '../types';
 
 interface AuthStatusResponse {
   adminNeedsClaim: boolean;
@@ -15,6 +26,8 @@ interface AuthStatusResponse {
     position: string;
   }>;
   clubSettings?: ClubSettings;
+  gallery?: GalleryItem[];
+  coachProfiles?: Coach[];
 }
 
 interface LoginViewProps {
@@ -43,6 +56,7 @@ const FALLBACK_SETTINGS: ClubSettings = {
 
 export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   const [activeRole, setActiveRole] = useState<UserRole>('player');
+  const [publicView, setPublicView] = useState<'login' | 'gallery' | 'coaches'>('login');
   const [status, setStatus] = useState<AuthStatusResponse | null>(null);
   const [nisn, setNisn] = useState('');
   const [coachCode, setCoachCode] = useState('');
@@ -101,13 +115,83 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     }
   };
 
+  const activeSettings = status?.clubSettings || FALLBACK_SETTINGS;
+
+  if (publicView !== 'login') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col">
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={activeSettings.logoUrl || CREST_IMAGE}
+              alt={`Logo ${activeSettings.teamName}`}
+              referrerPolicy="no-referrer"
+              className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="font-display font-bold text-sm sm:text-base text-slate-900 truncate">
+                {activeSettings.teamName}
+              </div>
+              <div className="text-[11px] text-slate-500 truncate">{activeSettings.schoolName}</div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPublicView('gallery')}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                publicView === 'gallery'
+                  ? 'bg-emerald-600 text-white'
+                  : 'border border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+              }`}
+            >
+              <Images className="w-4 h-4" />
+              <span className="hidden sm:inline">Galeri Tim</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPublicView('coaches')}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                publicView === 'coaches'
+                  ? 'bg-emerald-600 text-white'
+                  : 'border border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+              }`}
+            >
+              <UserCheck className="w-4 h-4" />
+              <span className="hidden sm:inline">Biodata Pelatih</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPublicView('login')}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Kembali ke Login</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
+          {publicView === 'gallery' ? (
+            <GalleryView items={status?.gallery || []} clubSettings={activeSettings} />
+          ) : (
+            <CoachBiodataView coaches={status?.coachProfiles || []} clubSettings={activeSettings} />
+          )}
+        </main>
+
+        <ClubFooter clubSettings={activeSettings} />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
       {/* Left Hero Showcase */}
       <div className="relative lg:w-[54%] bg-slate-900 text-white flex flex-col justify-between overflow-hidden min-h-[260px] lg:min-h-screen">
         <img
-          src={status?.clubSettings?.heroImageUrl || HERO_IMAGE}
-          alt={`Lapangan Futsal ${status?.clubSettings?.schoolName || 'SMPN 2 Ciamis'}`}
+          src={activeSettings.heroImageUrl || HERO_IMAGE}
+          alt={`Lapangan Futsal ${activeSettings.schoolName}`}
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover opacity-55"
         />
@@ -120,18 +204,18 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         <div className="relative z-10 p-6 sm:p-10 flex items-center gap-4">
           <div className="w-12 h-12 rounded-2xl overflow-hidden border border-amber-400/50 bg-slate-900 shadow-lg shrink-0">
             <img
-              src={status?.clubSettings?.logoUrl || CREST_IMAGE}
-              alt={`Logo ${status?.clubSettings?.teamName || 'Nedacis Futsal'}`}
+              src={activeSettings.logoUrl || CREST_IMAGE}
+              alt={`Logo ${activeSettings.teamName}`}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
           </div>
           <div>
             <div className="font-display font-extrabold text-xl tracking-tight text-white">
-              {status?.clubSettings?.teamName || 'Nedacis Futsal'}
+              {activeSettings.teamName}
             </div>
             <p className="text-xs text-slate-300">
-              {status?.clubSettings?.tagline || 'Ekstrakurikuler Futsal'} · {status?.clubSettings?.schoolName || 'SMPN 2 Ciamis'}
+              {activeSettings.tagline} · {activeSettings.schoolName}
             </p>
           </div>
         </div>
@@ -145,25 +229,42 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
             Pantau Kartu FUT, Absensi Barcode & Raport Futsal Digital
           </h1>
           <p className="mt-4 text-sm sm:text-base text-slate-200 leading-relaxed hidden sm:block">
-            Terintegrasi secara real-time untuk siswa, pelatih, dan admin {status?.clubSettings?.teamName || 'Nedacis Futsal'} {status?.clubSettings?.schoolName || 'SMPN 2 Ciamis'}—mulai dari evaluasi performa hingga program latihan dan ID Card pemain.
+            Platform pembinaan siswa, pelatih, dan admin {activeSettings.teamName} {activeSettings.schoolName}—mulai dari evaluasi performa hingga program latihan dan ID Card pemain.
           </p>
 
-          {status && (
-            <div className="mt-6 pt-5 border-t border-white/15 flex items-center gap-8 text-sm">
-              <div>
-                <div className="font-mono font-bold text-2xl text-white tabular-nums">{status.playerCount}</div>
-                <div className="text-xs text-slate-300">Pemain Terdaftar</div>
+          <div className="mt-6 pt-5 border-t border-white/15 flex flex-wrap items-center justify-between gap-4 text-sm">
+            {status && (
+              <div className="flex items-center gap-6">
+                <div>
+                  <div className="font-mono font-bold text-2xl text-white tabular-nums">{status.playerCount}</div>
+                  <div className="text-xs text-slate-300">Pemain Terdaftar</div>
+                </div>
+                <div>
+                  <div className="font-mono font-bold text-2xl text-amber-300 tabular-nums">{status.coachCount}</div>
+                  <div className="text-xs text-slate-300">Pelatih Aktif</div>
+                </div>
               </div>
-              <div>
-                <div className="font-mono font-bold text-2xl text-amber-300 tabular-nums">{status.coachCount}</div>
-                <div className="text-xs text-slate-300">Pelatih Aktif</div>
-              </div>
-              <div>
-                <div className="font-mono font-bold text-2xl text-emerald-400">Real-Time</div>
-                <div className="text-xs text-slate-300">Sync Sesi & FUT</div>
-              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPublicView('gallery')}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-sm transition-colors"
+              >
+                <Images className="w-4 h-4" />
+                <span>Galeri</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPublicView('coaches')}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-xs border border-white/25 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors"
+              >
+                <UserCheck className="w-4 h-4 text-amber-300" />
+                <span>Biodata Pelatih</span>
+              </button>
             </div>
-          )}
+          </div>
         </div>
       </div>
 

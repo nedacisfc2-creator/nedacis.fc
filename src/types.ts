@@ -47,13 +47,41 @@ export interface Player {
   updatedAt: string;
 }
 
+export type CoachSpecialty = 'all' | 'gk';
+
+export interface CoachActivityPhoto {
+  id: string;
+  imageUrl: string;
+  caption: string;
+  date: string;
+}
+
 export interface Coach {
   id: string;
   name: string;
   title: string;
+  specialty: CoachSpecialty;
   codeHint: string;
   avatarUrl: string;
+  bio: string;
+  license: string;
+  playingHistory: string[];
+  coachingHistory: string[];
+  activityPhotos: CoachActivityPhoto[];
   active: boolean;
+  createdAt: string;
+}
+
+export type GalleryCategory = 'latihan' | 'pertandingan' | 'prestasi' | 'kebersamaan';
+
+export interface GalleryItem {
+  id: string;
+  title: string;
+  caption: string;
+  category: GalleryCategory;
+  eventDate: string;
+  imageUrl: string;
+  uploadedBy: string;
   createdAt: string;
 }
 
@@ -187,6 +215,7 @@ export interface SessionUser {
   name: string;
   playerId?: string;
   coachId?: string;
+  coachSpecialty?: CoachSpecialty;
   nisn?: string;
   avatarUrl?: string;
 }
@@ -194,6 +223,7 @@ export interface SessionUser {
 export interface BootstrapData {
   players: Player[];
   coaches: Coach[];
+  gallery: GalleryItem[];
   schedules: TrainingSchedule[];
   programs: TrainingProgram[];
   attendance: AttendanceRecord[];

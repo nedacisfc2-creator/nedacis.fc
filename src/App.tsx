@@ -6,12 +6,14 @@ import {
   CalendarDays,
   CheckCheck,
   Dumbbell,
+  Images,
   LayoutDashboard,
   LogOut,
   Menu,
   QrCode,
   Shield,
   Sliders,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { LoginView } from './components/LoginView';
@@ -26,6 +28,7 @@ import type {
   BootstrapData,
   ClubSettings,
   Coach,
+  GalleryItem,
   Player,
   SemesterReport,
   SessionUser,
@@ -60,6 +63,7 @@ export default function App() {
   // Domain state
   const [players, setPlayers] = useState<Player[]>([]);
   const [coaches, setCoaches] = useState<Coach[]>([]);
+  const [gallery, setGallery] = useState<GalleryItem[]>([]);
   const [schedules, setSchedules] = useState<TrainingSchedule[]>([]);
   const [programs, setPrograms] = useState<TrainingProgram[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
@@ -104,6 +108,7 @@ export default function App() {
         const data = await apiRequest<BootstrapData>('/api/bootstrap', { token: activeToken });
         setPlayers(data.players);
         setCoaches(data.coaches);
+        setGallery(data.gallery || []);
         setSchedules(data.schedules);
         setPrograms(data.programs || []);
         setAttendance(data.attendance);
@@ -161,11 +166,23 @@ export default function App() {
             }
             case 'player:created': {
               const p = msg.payload as Player;
+              if (user.role === 'coach' && user.coachSpecialty === 'gk' && p.position !== 'GK') {
+                break;
+              }
               setPlayers((prev) => (prev.some((x) => x.id === p.id) ? prev : [p, ...prev]));
               break;
             }
             case 'player:updated': {
               const p = msg.payload as Player;
+              if (user.role === 'coach' && user.coachSpecialty === 'gk') {
+                setPlayers((prev) => {
+                  if (p.position !== 'GK') {
+                    return prev.filter((x) => x.id !== p.id);
+                  }
+                  return prev.some((x) => x.id === p.id) ? prev.map((x) => (x.id === p.id ? p : x)) : [p, ...prev];
+                });
+                break;
+              }
               setPlayers((prev) => prev.map((x) => (x.id === p.id ? p : x)));
               break;
             }
@@ -176,9 +193,13 @@ export default function App() {
             }
             case 'players:imported': {
               const { players: imported } = msg.payload as { players: Player[] };
+              const filteredImported =
+                user.role === 'coach' && user.coachSpecialty === 'gk'
+                  ? imported.filter((p) => p.position === 'GK')
+                  : imported;
               setPlayers((prev) => {
                 const map = new Map(prev.map((x) => [x.id, x]));
-                imported.forEach((p) => map.set(p.id, p));
+                filteredImported.forEach((p) => map.set(p.id, p));
                 return Array.from(map.values()).sort((a, b) => b.ovr - a.ovr);
               });
               break;
@@ -193,6 +214,21 @@ export default function App() {
             case 'coach:deleted': {
               const { id } = msg.payload as { id: string };
               setCoaches((prev) => prev.filter((x) => x.id !== id));
+              break;
+            }
+            case 'gallery:created': {
+              const item = msg.payload as GalleryItem;
+              setGallery((prev) => (prev.some((x) => x.id === item.id) ? prev : [item, ...prev]));
+              break;
+            }
+            case 'gallery:updated': {
+              const item = msg.payload as GalleryItem;
+              setGallery((prev) => prev.map((x) => (x.id === item.id ? item : x)));
+              break;
+            }
+            case 'gallery:deleted': {
+              const { id } = msg.payload as { id: string };
+              setGallery((prev) => prev.filter((x) => x.id !== id));
               break;
             }
             case 'schedule:created': {
@@ -307,6 +343,8 @@ export default function App() {
     setToken(null);
     setUser(null);
     setPlayers([]);
+    setCoaches([]);
+    setGallery([]);
     setPrograms([]);
     setMobileMoreOpen(false);
   };
@@ -350,7 +388,24 @@ export default function App() {
     { id: 'schedule', label: 'Jadwal', icon: <CalendarDays className="w-5 h-5" /> },
     { id: 'report', label: 'Raport', icon: <Award className="w-5 h-5" /> },
     { id: 'idcard', label: 'ID Card', icon: <BadgeCheck className="w-5 h-5" /> },
+    { id: 'gallery', label: 'Galeri', icon: <Images className="w-5 h-5" /> },
+    { id: 'coaches', label: 'Biodata Pelatih', icon: <UserCheck className="w-5 h-5" /> },
   ];
+
+  const mobilePlayerPrimary: Array<{ id: PlayerTab; label: string; icon: React.ReactNode }> = [
+    { id: 'home', label: 'Kartu FUT', icon: <LayoutDashboard className="w-5 h-5" /> },
+    { id: 'attendance', label: 'Absensi', icon: <QrCode className="w-5 h-5" /> },
+    { id: 'schedule', label: 'Jadwal', icon: <CalendarDays className="w-5 h-5" /> },
+    { id: 'report', label: 'Raport', icon: <Award className="w-5 h-5" /> },
+  ];
+
+  const mobilePlayerSecondary: Array<{ id: PlayerTab; label: string; icon: React.ReactNode }> = [
+    { id: 'idcard', label: 'Kartu ID Card Saya', icon: <BadgeCheck className="w-5 h-5" /> },
+    { id: 'gallery', label: 'Galeri Kegiatan Tim', icon: <Images className="w-5 h-5" /> },
+    { id: 'coaches', label: 'Biodata & Profil Pelatih', icon: <UserCheck className="w-5 h-5" /> },
+  ];
+
+  const isSecondaryPlayerTabActive = mobilePlayerSecondary.some((item) => item.id === playerTab);
 
   const staffNavItems: Array<{ id: StaffTab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Beranda', icon: <LayoutDashboard className="w-5 h-5" /> },
@@ -360,6 +415,8 @@ export default function App() {
     { id: 'schedule', label: 'Jadwal', icon: <CalendarDays className="w-5 h-5" /> },
     { id: 'report', label: 'Raport', icon: <Award className="w-5 h-5" /> },
     { id: 'idcard', label: 'Kartu ID', icon: <BadgeCheck className="w-5 h-5" /> },
+    { id: 'gallery', label: 'Galeri', icon: <Images className="w-5 h-5" /> },
+    { id: 'coaches', label: 'Biodata Pelatih', icon: <UserCheck className="w-5 h-5" /> },
     ...(user.role === 'admin' ? [{ id: 'admin' as StaffTab, label: 'Admin & Setting', icon: <Shield className="w-5 h-5" /> }] : []),
   ];
 
@@ -374,6 +431,8 @@ export default function App() {
     { id: 'fut', label: 'Analisis & Nilai FUT', icon: <Sliders className="w-5 h-5" /> },
     { id: 'report', label: 'Raport Pendidikan & PDF', icon: <Award className="w-5 h-5" /> },
     { id: 'idcard', label: 'Generator Kartu ID Card', icon: <BadgeCheck className="w-5 h-5" /> },
+    { id: 'gallery', label: 'Galeri Kegiatan Tim', icon: <Images className="w-5 h-5" /> },
+    { id: 'coaches', label: 'Biodata & Profil Pelatih', icon: <UserCheck className="w-5 h-5" /> },
     ...(user.role === 'admin' ? [{ id: 'admin' as StaffTab, label: 'Panel Admin & Setting', icon: <Shield className="w-5 h-5" /> }] : []),
   ];
 
@@ -434,9 +493,19 @@ export default function App() {
 
         <div className="p-4 border-t border-slate-800 space-y-3">
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-white truncate">{user.name}</div>
+            <div className="text-xs font-semibold text-white truncate">
+              {user.role === 'coach' && user.coachId
+                ? coaches.find((c) => c.id === user.coachId)?.name || user.name
+                : user.name}
+            </div>
             <div className="text-[11px] text-slate-400 uppercase tracking-wider">
-              {user.role === 'player' ? `Siswa · ${user.nisn}` : user.role === 'coach' ? 'Pelatih' : 'Administrator'}
+              {user.role === 'player'
+                ? `Siswa · ${user.nisn}`
+                : user.role === 'coach'
+                  ? user.coachSpecialty === 'gk'
+                    ? 'Pelatih Kiper (GK)'
+                    : 'Pelatih Tim'
+                  : 'Administrator'}
             </div>
           </div>
           <button
@@ -465,7 +534,9 @@ export default function App() {
               {user.role === 'player'
                 ? `Portal Pemain · ${clubSettings.teamName}`
                 : user.role === 'coach'
-                  ? `Portal Pelatih · ${clubSettings.teamName}`
+                  ? user.coachSpecialty === 'gk'
+                    ? `Portal Pelatih Kiper (GK) · ${clubSettings.teamName}`
+                    : `Portal Pelatih · ${clubSettings.teamName}`
                   : `Panel Admin · ${clubSettings.teamName}`}
             </span>
           </div>
@@ -505,6 +576,8 @@ export default function App() {
               onChangeTab={setPlayerTab}
               player={currentPlayer}
               allPlayers={players}
+              coaches={coaches}
+              gallery={gallery}
               schedules={schedules}
               attendance={attendance}
               evaluations={evaluations}
@@ -520,8 +593,11 @@ export default function App() {
               tab={staffTab}
               onChangeTab={setStaffTab}
               role={user.role}
+              coachId={user.coachId}
+              coachSpecialty={user.coachSpecialty}
               players={players}
               coaches={coaches}
+              gallery={gallery}
               schedules={schedules}
               programs={programs}
               attendance={attendance}
@@ -546,22 +622,37 @@ export default function App() {
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 flex items-center justify-around px-1"
       >
         {user.role === 'player' ? (
-          playerNavItems.map((item) => {
-            const active = playerTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setPlayerTab(item.id)}
-                className={`flex-1 min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
-                  active ? 'text-emerald-600' : 'text-slate-500'
-                }`}
-              >
-                {item.icon}
-                <span className="whitespace-nowrap">{item.label}</span>
-              </button>
-            );
-          })
+          <>
+            {mobilePlayerPrimary.map((item) => {
+              const active = playerTab === item.id && !mobileMoreOpen;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setPlayerTab(item.id);
+                    setMobileMoreOpen(false);
+                  }}
+                  className={`flex-1 min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
+                    active ? 'text-emerald-600' : 'text-slate-500'
+                  }`}
+                >
+                  {item.icon}
+                  <span className="whitespace-nowrap">{item.label}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setMobileMoreOpen((v) => !v)}
+              className={`flex-1 min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
+                mobileMoreOpen || isSecondaryPlayerTabActive ? 'text-emerald-600' : 'text-slate-500'
+              }`}
+            >
+              <Menu className="w-5 h-5" />
+              <span className="whitespace-nowrap">Menu</span>
+            </button>
+          </>
         ) : (
           <>
             {mobileStaffPrimary.map((item) => {
@@ -597,8 +688,8 @@ export default function App() {
         )}
       </nav>
 
-      {/* Mobile Staff Secondary Menu Bottom Sheet */}
-      {mobileMoreOpen && user.role !== 'player' && (
+      {/* Mobile Secondary Menu Bottom Sheet */}
+      {mobileMoreOpen && (
         <div
           className="lg:hidden fixed inset-0 z-30 bg-black/40 backdrop-blur-xs flex items-end pb-16"
           onClick={() => setMobileMoreOpen(false)}
@@ -618,14 +709,18 @@ export default function App() {
               </button>
             </div>
             <div className="grid grid-cols-1 gap-1.5">
-              {mobileStaffSecondary.map((item) => {
-                const active = staffTab === item.id;
+              {(user.role === 'player' ? mobilePlayerSecondary : mobileStaffSecondary).map((item) => {
+                const active = user.role === 'player' ? playerTab === item.id : staffTab === item.id;
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      setStaffTab(item.id);
+                      if (user.role === 'player') {
+                        setPlayerTab(item.id as PlayerTab);
+                      } else {
+                        setStaffTab(item.id as StaffTab);
+                      }
                       setMobileMoreOpen(false);
                     }}
                     className={`w-full min-h-[48px] px-4 py-3 rounded-xl text-sm font-semibold flex items-center gap-3 transition-colors ${
