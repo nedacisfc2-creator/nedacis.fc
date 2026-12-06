@@ -33,6 +33,7 @@ import {
   unlinkAccount,
   type LiveStoreState,
 } from './lib/firestoreStore';
+import { coachSpecialtyLabel } from './lib/coachOrder';
 import type { SessionUser } from './types';
 
 function AppShell() {
@@ -336,9 +337,7 @@ function AppShell() {
               {user.role === 'player'
                 ? `Siswa · ${user.nisn}`
                 : user.role === 'coach'
-                  ? user.coachSpecialty === 'gk'
-                    ? 'Pelatih Kiper (GK)'
-                    : 'Pelatih Tim'
+                  ? `Pelatih ${coachSpecialtyLabel(user.coachSpecialty)}`
                   : 'Administrator'}
             </div>
           </div>
@@ -367,9 +366,7 @@ function AppShell() {
               {user.role === 'player'
                 ? `Portal Pemain · ${clubSettings.teamName}`
                 : user.role === 'coach'
-                  ? user.coachSpecialty === 'gk'
-                    ? `Portal Pelatih Kiper (GK) · ${clubSettings.teamName}`
-                    : `Portal Pelatih · ${clubSettings.teamName}`
+                  ? `Portal ${coachSpecialtyLabel(user.coachSpecialty)} · ${clubSettings.teamName}`
                   : `Panel Admin · ${clubSettings.teamName}`}
             </span>
           </div>

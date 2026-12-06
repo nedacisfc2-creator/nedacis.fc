@@ -755,9 +755,9 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
                 <div className="font-mono font-bold text-xl text-slate-900 tabular-nums mt-1">{myReport.ovrScore} OVR</div>
               </div>
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-xs text-slate-500">Posisi & Kelas</div>
+                <div className="text-xs text-slate-500">Kategori, Posisi & Kelas</div>
                 <div className="font-semibold text-sm text-slate-900 mt-1.5">
-                  {positionLabel(player.position)} · {player.className}
+                  {player.gender} · {positionLabel(player.position)} · {player.className}
                 </div>
               </div>
             </div>

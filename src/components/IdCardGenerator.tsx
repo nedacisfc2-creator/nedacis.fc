@@ -185,8 +185,8 @@ async function renderIdCardToCanvas(
     ctx.fillText(player.name.slice(0, 24), width / 2, 552);
 
     ctx.fillStyle = palette.pillText;
-    ctx.font = 'bold 22px sans-serif';
-    ctx.fillText(`${positionLabel(player.position)}  ·  Kelas ${player.className}`, width / 2, 588);
+    ctx.font = 'bold 21px sans-serif';
+    ctx.fillText(`${positionLabel(player.position)} · ${player.gender} · Kelas ${player.className}`, width / 2, 588);
 
     ctx.fillStyle = '#CBD5E1';
     ctx.font = '20px monospace';
@@ -281,8 +281,8 @@ async function renderIdCardToCanvas(
     ctx.fillText(player.name.slice(0, 22), mx, 200);
 
     ctx.fillStyle = palette.pillText;
-    ctx.font = 'bold 22px sans-serif';
-    ctx.fillText(`${positionLabel(player.position)}  ·  Kelas ${player.className}`, mx, 242);
+    ctx.font = 'bold 21px sans-serif';
+    ctx.fillText(`${positionLabel(player.position)} · ${player.gender} · Kelas ${player.className}`, mx, 242);
 
     ctx.fillStyle = '#CBD5E1';
     ctx.font = '21px monospace';
@@ -461,7 +461,7 @@ export const IdCardGenerator: React.FC<IdCardGeneratorProps> = ({
               >
                 {players.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} ({p.position} · {p.className})
+                    {p.name} ({p.gender} · {p.position} · {p.className})
                   </option>
                 ))}
               </select>
@@ -618,7 +618,7 @@ export const IdCardGenerator: React.FC<IdCardGeneratorProps> = ({
               <div className="text-center">
                 <h3 className="font-display font-extrabold text-xl tracking-tight truncate">{player.name}</h3>
                 <p className={`text-xs font-semibold mt-0.5 ${accentText}`}>
-                  {positionLabel(player.position)} · Kelas {player.className}
+                  {positionLabel(player.position)} · {player.gender} · Kelas {player.className}
                 </p>
                 <p className="font-mono text-xs text-slate-300 tabular-nums mt-1">NISN: {player.nisn}</p>
               </div>
@@ -704,7 +704,7 @@ export const IdCardGenerator: React.FC<IdCardGeneratorProps> = ({
                     <div className="min-w-0">
                       <h3 className="font-display font-extrabold text-xl leading-tight truncate">{player.name}</h3>
                       <p className={`text-xs font-semibold mt-1 ${accentText}`}>
-                        {positionLabel(player.position)} · Kelas {player.className}
+                        {positionLabel(player.position)} · {player.gender} · Kelas {player.className}
                       </p>
                       <div className="mt-2 space-y-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
                         <div>NISN: {player.nisn}</div>

@@ -490,7 +490,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <ArrowRight className="w-4 h-4" />
                   </button>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    Gunakan kode akses pelatih (Pelatih Kepala, Asisten, atau Pelatih Penjaga Gawang) yang diberikan oleh Admin.
+                    Gunakan kode akses pelatih (Tim Putra, Tim Putri, atau Pelatih Penjaga Gawang) yang diberikan oleh Admin.
                   </p>
                 </form>
               )}

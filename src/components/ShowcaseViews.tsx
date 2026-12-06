@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { updateOwnCoachProfile } from '../lib/firestoreStore';
 import { compressImageFileToDataUrl } from '../lib/imageUtils';
-import { sortCoaches } from '../lib/coachOrder';
+import { coachSpecialtyLabel, sortCoaches } from '../lib/coachOrder';
 import type { ClubSettings, Coach, CoachActivityPhoto, GalleryCategory, GalleryItem } from '../types';
 
 const CATEGORY_LABEL: Record<GalleryCategory, string> = {
@@ -392,7 +392,7 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Role Akun (Diatur Admin)</label>
               <div className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 flex items-center">
-                {myCoach.specialty === 'gk' ? 'Pelatih Penjaga Gawang (Khusus GK)' : 'Pelatih Tim (Semua Posisi)'}
+                {coachSpecialtyLabel(myCoach.specialty)}
               </div>
             </div>
           </div>
@@ -625,7 +625,7 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
                     <div>
                       <div className="font-semibold text-sm leading-tight">{c.name}</div>
                       <div className={`text-[11px] mt-0.5 ${isSelected ? 'text-amber-300' : 'text-slate-500'}`}>
-                        {c.title || (c.specialty === 'gk' ? 'Pelatih Penjaga Gawang (GK)' : 'Pelatih Tim')}
+                        {c.title || coachSpecialtyLabel(c.specialty)}
                       </div>
                     </div>
                   </button>
@@ -653,7 +653,7 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
                   <div className="absolute bottom-4 left-5 right-5 text-white">
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 text-[11px] font-bold uppercase tracking-wider mb-1.5">
                       <Shield className="w-3 h-3" />
-                      {selectedCoach.specialty === 'gk' ? 'Pelatih Penjaga Gawang (GK)' : 'Pelatih Tim Futsal'}
+                      {coachSpecialtyLabel(selectedCoach.specialty)}
                     </span>
                     <h3 className="font-display font-extrabold text-xl leading-tight">{selectedCoach.name}</h3>
                     <p className="text-xs text-slate-300 mt-0.5">{selectedCoach.title}</p>

@@ -1,5 +1,25 @@
 import type { CoachSpecialty } from '../types.ts';
 
+export function normalizeCoachSpecialty(val: unknown): 'putra' | 'putri' | 'gk' {
+  const s = String(val || '').trim().toLowerCase();
+  if (s === 'gk') return 'gk';
+  if (s === 'putri') return 'putri';
+  return 'putra';
+}
+
+export function coachSpecialtyLabel(specialty?: CoachSpecialty): string {
+  switch (specialty) {
+    case 'gk':
+      return 'Pelatih Penjaga Gawang';
+    case 'putri':
+      return 'Tim Putri';
+    case 'putra':
+    case 'all':
+    default:
+      return 'Tim Putra';
+  }
+}
+
 export function inferCoachPriority(title: string, specialty: CoachSpecialty): number {
   const lower = (title || '').toLowerCase();
   if (lower.includes('kepala')) return 1;

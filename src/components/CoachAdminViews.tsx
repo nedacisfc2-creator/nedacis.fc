@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Award,
@@ -47,6 +48,7 @@ import type {
   GalleryItem,
   GradePredicate,
   Player,
+  PlayerGender,
   SemesterReport,
   SkillEvaluation,
   TrainingProgram,
@@ -95,7 +97,12 @@ import {
 } from '../lib/firestoreStore';
 import { auth } from '../lib/firebase';
 import { compressImageFileToDataUrl } from '../lib/imageUtils';
-import { inferCoachPriority, sortCoaches } from '../lib/coachOrder';
+import {
+  coachSpecialtyLabel,
+  inferCoachPriority,
+  normalizeCoachSpecialty,
+  sortCoaches,
+} from '../lib/coachOrder';
 import { calculateFutOvr, getFutAttributesForPosition } from '../lib/futAttributes';
 import {
   downloadCollectiveReportPdf,
@@ -170,10 +177,14 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 }) => {
   const sortedCoaches = useMemo(() => sortCoaches(coaches), [coaches]);
   const isGkCoach = role === 'coach' && coachSpecialty === 'gk';
-  const visiblePlayers = useMemo(
-    () => (isGkCoach ? players.filter((p) => p.position === 'GK') : players),
-    [players, isGkCoach]
-  );
+  const isPutriCoach = role === 'coach' && coachSpecialty === 'putri';
+  const isPutraCoach = role === 'coach' && coachSpecialty === 'putra';
+  const visiblePlayers = useMemo(() => {
+    if (isGkCoach) return players.filter((p) => p.position === 'GK');
+    if (isPutriCoach) return players.filter((p) => p.gender === 'Putri');
+    if (isPutraCoach) return players.filter((p) => p.gender !== 'Putri');
+    return players;
+  }, [players, isGkCoach, isPutriCoach, isPutraCoach]);
 
   // Overview & FUT Evaluation states
   const [selectedPlayerId, setSelectedPlayerId] = useState<string>(visiblePlayers[0]?.id || '');
@@ -225,8 +236,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   // Admin Player & Coach management states
   const [showAddPlayer, setShowAddPlayer] = useState(false);
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
+  const [confirmDeletePlayer, setConfirmDeletePlayer] = useState<Player | null>(null);
+  const [deletingPlayer, setDeletingPlayer] = useState(false);
   const [pNisn, setPNisn] = useState('');
   const [pName, setPName] = useState('');
+  const [pGender, setPGender] = useState<PlayerGender>('Putra');
   const [pClass, setPClass] = useState('VIII-A');
   const [pPos, setPPos] = useState<FutsalPosition>('FLK');
   const [pJersey, setPJersey] = useState(10);
@@ -236,7 +250,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   const [coachName, setCoachName] = useState('');
   const [coachTitle, setCoachTitle] = useState('Pelatih Kepala');
-  const [coachSpecialtyForm, setCoachSpecialtyForm] = useState<CoachSpecialty>('all');
+  const [coachSpecialtyForm, setCoachSpecialtyForm] = useState<CoachSpecialty>('putra');
   const [coachOrderForm, setCoachOrderForm] = useState('');
   const [coachCode, setCoachCode] = useState('');
   const [lastCreatedCoachCode, setLastCreatedCoachCode] = useState<{ name: string; code: string } | null>(null);
@@ -258,7 +272,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   }>({
     name: '',
     title: '',
-    specialty: 'all',
+    specialty: 'putra',
     displayOrder: 1,
     avatarUrl: '',
     license: '',
@@ -609,6 +623,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         await updatePlayer(editingPlayer, {
           nisn: pNisn,
           name: pName,
+          gender: pGender,
           className: pClass,
           position: pPos,
           jerseyNumber: pJersey,
@@ -619,6 +634,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         await createPlayer({
           nisn: pNisn,
           name: pName,
+          gender: pGender,
           className: pClass,
           position: pPos,
           jerseyNumber: pJersey,
@@ -630,9 +646,29 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       setEditingPlayer(null);
       setPNisn('');
       setPName('');
+      setPGender('Putra');
       setPAvatar('');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan data pemain.', true);
+    }
+  };
+
+  const handleConfirmDeletePlayer = async () => {
+    if (!confirmDeletePlayer || deletingPlayer) return;
+    setDeletingPlayer(true);
+    const target = confirmDeletePlayer;
+    try {
+      await deletePlayer(target);
+      setConfirmDeletePlayer(null);
+      if (editingPlayer?.id === target.id) {
+        setEditingPlayer(null);
+        setShowAddPlayer(false);
+      }
+      onFeedback(`${target.name} dihapus dari daftar.`);
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal menghapus pemain.', true);
+    } finally {
+      setDeletingPlayer(false);
     }
   };
 
@@ -680,7 +716,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       setCoachName('');
       setCoachCode('');
       setCoachOrderForm('');
-      setCoachSpecialtyForm('all');
+      setCoachSpecialtyForm('putra');
       onFeedback(`Akun pelatih ${created.name} berhasil dibuat.`);
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal membuat akun pelatih.', true);
@@ -723,12 +759,13 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   };
 
   const openCoachProfileEditor = (c: Coach) => {
+    const spec = normalizeCoachSpecialty(c.specialty);
     setEditingCoachId(c.id);
     setCoachBioForm({
       name: c.name,
       title: c.title,
-      specialty: c.specialty || 'all',
-      displayOrder: c.displayOrder || inferCoachPriority(c.title, c.specialty || 'all'),
+      specialty: spec,
+      displayOrder: c.displayOrder || inferCoachPriority(c.title, spec),
       avatarUrl: c.avatarUrl || '',
       license: c.license || '',
       bio: c.bio || '',
@@ -1057,11 +1094,23 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           </div>
         </div>
 
-        {isGkCoach && (
+        {role === 'coach' && (isGkCoach || isPutraCoach || isPutriCoach) && (
           <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-center gap-3 text-xs sm:text-sm text-amber-950 font-medium">
             <Shield className="w-5 h-5 text-amber-700 shrink-0" />
             <span>
-              <strong>Mode Pelatih Penjaga Gawang (GK):</strong> Akun Anda dikhususkan untuk membina posisi kiper—menampilkan pemain dengan posisi <strong>GK</strong> di seluruh dasbor, nilai FUT, absensi, ID Card, dan raport.
+              {isGkCoach ? (
+                <>
+                  <strong>Mode Pelatih Penjaga Gawang:</strong> Menampilkan pemain dengan posisi <strong>GK</strong> di seluruh dasbor, nilai FUT, absensi, ID Card, dan raport.
+                </>
+              ) : isPutriCoach ? (
+                <>
+                  <strong>Mode Pelatih Tim Putri:</strong> Menampilkan pemain kategori <strong>Putri</strong> di seluruh dasbor, nilai FUT, absensi, ID Card, dan raport.
+                </>
+              ) : (
+                <>
+                  <strong>Mode Pelatih Tim Putra:</strong> Menampilkan pemain kategori <strong>Putra</strong> di seluruh dasbor, nilai FUT, absensi, ID Card, dan raport.
+                </>
+              )}
             </span>
           </div>
         )}
@@ -1070,7 +1119,13 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
             <div className="text-xs font-medium text-slate-500">
-              {isGkCoach ? 'Penjaga Gawang (GK)' : 'Pemain Aktif'}
+              {isGkCoach
+                ? 'Penjaga Gawang (GK)'
+                : isPutriCoach
+                  ? 'Pemain Tim Putri'
+                  : isPutraCoach
+                    ? 'Pemain Tim Putra'
+                    : 'Pemain Aktif'}
             </div>
             <div className="font-mono font-bold text-2xl sm:text-3xl text-slate-900 tabular-nums mt-1">
               {visiblePlayers.filter((p) => p.status === 'aktif').length}
@@ -1107,7 +1162,13 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <h2 className="font-display font-bold text-base text-slate-900">
-                  {isGkCoach ? 'Daftar Penjaga Gawang (GK)' : `Skuad ${clubSettings.teamName}`}
+                  {isGkCoach
+                    ? 'Daftar Penjaga Gawang (GK)'
+                    : isPutriCoach
+                      ? `Skuad Putri · ${clubSettings.teamName}`
+                      : isPutraCoach
+                        ? `Skuad Putra · ${clubSettings.teamName}`
+                        : `Skuad ${clubSettings.teamName}`}
                 </h2>
                 <p className="text-xs text-slate-500">Pilih pemain untuk analisis performa</p>
               </div>
@@ -1125,7 +1186,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
               {visiblePlayers.length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-500">
-                  Belum ada pemain berposisi GK terdaftar.
+                  {isGkCoach
+                    ? 'Belum ada pemain berposisi GK terdaftar.'
+                    : isPutriCoach
+                      ? 'Belum ada pemain kategori Putri terdaftar.'
+                      : 'Belum ada pemain kategori Putra terdaftar.'}
                 </div>
               ) : (
                 visiblePlayers.map((p) => {
@@ -1143,7 +1208,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     <div className="min-w-0">
                       <div className="font-semibold text-sm truncate">{p.name}</div>
                       <div className={`text-xs mt-0.5 ${isSelected ? 'text-slate-300' : 'text-slate-500'}`}>
-                        {p.position} · #{p.jerseyNumber} · {p.className} · Hadir {att.pct}%
+                        {p.gender} · {p.position} · #{p.jerseyNumber} · {p.className} · Hadir {att.pct}%
                       </div>
                     </div>
                     <div className="text-right shrink-0">
@@ -1219,7 +1284,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               >
                 {visiblePlayers.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} ({p.position} · {p.className} · OVR {p.ovr})
+                    {p.name} ({p.gender} · {p.position} · {p.className} · OVR {p.ovr})
                   </option>
                 ))}
               </select>
@@ -1538,7 +1603,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     <div>
                       <div className="font-semibold text-sm text-slate-900">{p.name}</div>
                       <div className="text-xs text-slate-500 font-mono tabular-nums">
-                        {p.nisn} · {p.className} ·{' '}
+                        {p.gender} · {p.nisn} · {p.className} ·{' '}
                         {rec
                           ? rec.method === 'barcode_siswa'
                             ? 'Scan Mandiri'
@@ -1616,6 +1681,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   <tr>
                     <th className="px-5 py-3 font-semibold">NISN</th>
                     <th className="px-5 py-3 font-semibold">Nama Pemain</th>
+                    <th className="px-5 py-3 font-semibold">Jenis Kelamin</th>
                     <th className="px-5 py-3 font-semibold">Kelas</th>
                     <th className="px-5 py-3 font-semibold text-right">Hadir</th>
                     <th className="px-5 py-3 font-semibold text-right">Persentase</th>
@@ -1628,6 +1694,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     <tr key={p.id} className="hover:bg-slate-50/70">
                       <td className="px-5 py-3 font-mono text-xs text-slate-600 tabular-nums">{p.nisn}</td>
                       <td className="px-5 py-3 font-medium text-slate-900">{p.name}</td>
+                      <td className="px-5 py-3 text-xs font-semibold text-slate-700">{p.gender}</td>
                       <td className="px-5 py-3 text-xs text-slate-600">{p.className}</td>
                       <td className="px-5 py-3 text-right font-mono text-xs tabular-nums">
                         {att.present}/{att.total}
@@ -1941,7 +2008,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     <div className="flex items-center gap-2">
                       <h3 className="font-display font-bold text-base text-slate-900">{p.name}</h3>
                       <span className="font-mono text-xs text-slate-500">
-                        {p.nisn} · {p.className}
+                        {p.gender} · {p.nisn} · {p.className}
                       </span>
                     </div>
                     <div className="text-xs text-slate-600 mt-1 font-mono tabular-nums">
@@ -2501,6 +2568,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   setEditingPlayer(null);
                   setPNisn('');
                   setPName('');
+                  setPGender('Putra');
                   setPClass('VIII-A');
                   setPPos('FLK');
                   setPJersey(10);
@@ -2546,6 +2614,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     <tr>
                       <th className="px-3 py-2">NISN</th>
                       <th className="px-3 py-2">Nama</th>
+                      <th className="px-3 py-2">Jenis Kelamin</th>
                       <th className="px-3 py-2">Kelas</th>
                       <th className="px-3 py-2">Posisi</th>
                       <th className="px-3 py-2">No</th>
@@ -2556,6 +2625,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                       <tr key={idx}>
                         <td className="px-3 py-1.5 font-mono">{row.nisn}</td>
                         <td className="px-3 py-1.5 font-medium">{row.name}</td>
+                        <td className="px-3 py-1.5">{row.gender}</td>
                         <td className="px-3 py-1.5">{row.className}</td>
                         <td className="px-3 py-1.5">{row.position}</td>
                         <td className="px-3 py-1.5 font-mono">#{row.jerseyNumber}</td>
@@ -2573,7 +2643,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               <div className="font-display font-bold text-sm text-slate-900">
                 {editingPlayer ? `Edit Pemain: ${editingPlayer.name}` : 'Tambah Pemain Baru'}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
                 <input
                   type="text"
                   required
@@ -2590,6 +2660,15 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   placeholder="Nama Lengkap"
                   className="sm:col-span-2 min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
                 />
+                <select
+                  value={pGender}
+                  onChange={(e) => setPGender(e.target.value as PlayerGender)}
+                  aria-label="Jenis Kelamin"
+                  className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium"
+                >
+                  <option value="Putra">Putra</option>
+                  <option value="Putri">Putri</option>
+                </select>
                 <input
                   type="text"
                   required
@@ -2689,6 +2768,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 <tr>
                   <th className="px-4 py-3 font-semibold">NISN</th>
                   <th className="px-4 py-3 font-semibold">Pemain</th>
+                  <th className="px-4 py-3 font-semibold">Jenis Kelamin</th>
                   <th className="px-4 py-3 font-semibold">Kelas</th>
                   <th className="px-4 py-3 font-semibold">Posisi</th>
                   <th className="px-4 py-3 font-semibold text-right">OVR</th>
@@ -2723,6 +2803,17 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                         </div>
                       </div>
                     </td>
+                    <td className="px-4 py-3 text-xs">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-md font-semibold ${
+                          p.gender === 'Putri'
+                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                            : 'bg-sky-50 text-sky-700 border border-sky-200'
+                        }`}
+                      >
+                        {p.gender}
+                      </span>
+                    </td>
                     <td className="px-4 py-3 text-xs text-slate-600">{p.className}</td>
                     <td className="px-4 py-3 font-mono text-xs font-bold text-slate-700">{p.position}</td>
                     <td className="px-4 py-3 text-right font-mono font-bold text-slate-900 tabular-nums">{p.ovr}</td>
@@ -2730,10 +2821,12 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                       <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
+                          title={`Edit ${p.name}`}
                           onClick={() => {
                             setEditingPlayer(p);
                             setPNisn(p.nisn);
                             setPName(p.name);
+                            setPGender(p.gender === 'Putri' ? 'Putri' : 'Putra');
                             setPClass(p.className);
                             setPPos(p.position);
                             setPJersey(p.jerseyNumber);
@@ -2745,10 +2838,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={async () => {
-                            await deletePlayer(p);
-                            onFeedback(`${p.name} dihapus dari daftar.`);
-                          }}
+                          title={`Hapus ${p.name}`}
+                          onClick={() => setConfirmDeletePlayer(p)}
                           className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -2760,6 +2851,66 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               </tbody>
             </table>
           </div>
+
+          {/* Delete Player Confirmation Modal */}
+          {confirmDeletePlayer && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="confirm-delete-player-title"
+              className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl p-6 space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 id="confirm-delete-player-title" className="font-display font-bold text-base text-slate-900">
+                      Konfirmasi Hapus Pemain
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                      Apakah Anda yakin ingin menghapus data pemain berikut secara permanen?
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                  <div className="font-bold text-sm text-slate-900">{confirmDeletePlayer.name}</div>
+                  <div className="text-slate-600 font-mono">
+                    NISN: {confirmDeletePlayer.nisn} · #{confirmDeletePlayer.jerseyNumber} ({confirmDeletePlayer.position})
+                  </div>
+                  <div className="text-slate-600">
+                    Kelas {confirmDeletePlayer.className} · {confirmDeletePlayer.gender}
+                  </div>
+                </div>
+
+                <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                  Data profil pemain dan akses login menggunakan NISN tersebut akan langsung dihapus.
+                </p>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={deletingPlayer}
+                    onClick={() => setConfirmDeletePlayer(null)}
+                    className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingPlayer}
+                    onClick={handleConfirmDeletePlayer}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{deletingPlayer ? 'Menghapus...' : 'Ya, Hapus Pemain'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
         )}
 
@@ -2797,10 +2948,12 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             <select
               value={coachSpecialtyForm}
               onChange={(e) => setCoachSpecialtyForm(e.target.value as CoachSpecialty)}
+              aria-label="Role Akun Pelatih"
               className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-medium bg-white"
             >
-              <option value="all">Pelatih Tim (Semua Posisi)</option>
-              <option value="gk">Pelatih Penjaga Gawang (Khusus GK)</option>
+              <option value="putra">Tim Putra</option>
+              <option value="putri">Tim Putri</option>
+              <option value="gk">Pelatih Penjaga Gawang</option>
             </select>
             <input
               type="number"
@@ -2922,8 +3075,9 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     }
                     className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium"
                   >
-                    <option value="all">Pelatih Tim (Semua Posisi)</option>
-                    <option value="gk">Pelatih Penjaga Gawang (Khusus GK)</option>
+                    <option value="putra">Tim Putra</option>
+                    <option value="putri">Tim Putri</option>
+                    <option value="gk">Pelatih Penjaga Gawang</option>
                   </select>
                 </div>
                 <div>
@@ -3177,10 +3331,12 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                           className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
                             c.specialty === 'gk'
                               ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                              : 'bg-slate-100 text-slate-700'
+                              : c.specialty === 'putri'
+                                ? 'bg-rose-100 text-rose-900 border border-rose-300'
+                                : 'bg-sky-100 text-sky-900 border border-sky-300'
                           }`}
                         >
-                          {c.specialty === 'gk' ? 'Khusus Kiper (GK)' : 'Semua Posisi'}
+                          {coachSpecialtyLabel(c.specialty)}
                         </span>
                       </div>
                       <div className="text-xs text-slate-500 mt-0.5">
@@ -3200,21 +3356,20 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                       <Pencil className="w-3.5 h-3.5" />
                       <span>Edit Biodata</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const nextSpec: CoachSpecialty = c.specialty === 'gk' ? 'all' : 'gk';
+                    <select
+                      aria-label={`Role ${c.name}`}
+                      value={normalizeCoachSpecialty(c.specialty)}
+                      onChange={async (e) => {
+                        const nextSpec = e.target.value as CoachSpecialty;
                         await patchCoach(c, { specialty: nextSpec });
-                        onFeedback(
-                          nextSpec === 'gk'
-                            ? `${c.name} diubah ke Role Pelatih Penjaga Gawang (GK).`
-                            : `${c.name} diubah ke Pelatih Semua Posisi.`
-                        );
+                        onFeedback(`${c.name} diubah ke Role ${coachSpecialtyLabel(nextSpec)}.`);
                       }}
-                      className="min-h-[36px] px-3 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-900"
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-950"
                     >
-                      {c.specialty === 'gk' ? 'Jadikan Pelatih Umum' : 'Set Role Kiper (GK)'}
-                    </button>
+                      <option value="putra">Tim Putra</option>
+                      <option value="putri">Tim Putri</option>
+                      <option value="gk">Pelatih Penjaga Gawang</option>
+                    </select>
                     <button
                       type="button"
                       onClick={async () => {

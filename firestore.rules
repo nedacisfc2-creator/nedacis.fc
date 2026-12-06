@@ -108,7 +108,7 @@ service cloud.firestore {
         && (!('playerId' in data) || (data.playerId is string && data.playerId.size() <= 128))
         && (!('nisn' in data) || (data.nisn is string && data.nisn.size() <= 30))
         && (!('coachId' in data) || (data.coachId is string && data.coachId.size() <= 128))
-        && (!('coachSpecialty' in data) || data.coachSpecialty in ['all', 'gk'])
+        && (!('coachSpecialty' in data) || data.coachSpecialty in ['putra', 'putri', 'gk', 'all'])
         && (!('claimCode' in data) || (data.claimCode is string && data.claimCode.size() <= 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -157,13 +157,14 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'nisn', 'name', 'className', 'position', 'jerseyNumber', 'avatarUrl',
+          'id', 'nisn', 'name', 'gender', 'className', 'position', 'jerseyNumber', 'avatarUrl',
           'status', 'ovr', 'stats', 'goals', 'assists', 'matchesPlayed', 'cleanSheets',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.nisn) && data.nisn.size() <= 30
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && (!('gender' in data) || data.gender in ['Putra', 'Putri', 'L', 'P'])
         && data.className is string && data.className.size() <= 40
         && data.position in ['GK', 'ANC', 'FLK', 'PIV']
         && data.jerseyNumber is number && data.jerseyNumber >= 1 && data.jerseyNumber <= 99
@@ -201,7 +202,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.title is string && data.title.size() <= 100
-        && data.specialty in ['all', 'gk']
+        && data.specialty in ['putra', 'putri', 'gk', 'all']
         && data.avatarUrl is string && data.avatarUrl.size() <= 350000
         && data.bio is string && data.bio.size() <= 1500
         && data.license is string && data.license.size() <= 200
@@ -228,7 +229,7 @@ service cloud.firestore {
       return data.keys().hasAll(['coachId', 'coachSpecialty', 'codeHint', 'active', 'updatedAt'])
         && data.keys().hasOnly(['coachId', 'coachSpecialty', 'codeHint', 'active', 'updatedAt'])
         && isValidId(data.coachId)
-        && data.coachSpecialty in ['all', 'gk']
+        && data.coachSpecialty in ['putra', 'putri', 'gk', 'all']
         && data.codeHint is string && data.codeHint.size() <= 32
         && data.active is bool
         && data.updatedAt is timestamp;
@@ -468,11 +469,11 @@ service cloud.firestore {
     match /players/{playerId} {
       allow get: if isValidId(playerId) && (
         isAdmin()
-        || (isCoach() && (myCoachSpecialty() == 'all' || existing().position == 'GK'))
+        || (isCoach() && (myCoachSpecialty() in ['all', 'putra', 'putri'] || existing().position == 'GK'))
         || isPlayer()
       );
       allow list: if isAdmin()
-        || (isCoach() && (myCoachSpecialty() == 'all' || resource.data.position == 'GK'))
+        || (isCoach() && (myCoachSpecialty() in ['all', 'putra', 'putri'] || resource.data.position == 'GK'))
         || isPlayer();
       allow create: if isAdmin()
         && isValidId(playerId)
@@ -488,7 +489,12 @@ service cloud.firestore {
         && (
           isAdmin()
           || (isCoach()
-            && (myCoachSpecialty() == 'all' || existing().position == 'GK')
+            && (
+              myCoachSpecialty() == 'all'
+              || (myCoachSpecialty() == 'gk' && existing().position == 'GK')
+              || (myCoachSpecialty() == 'putra' && (!('gender' in existing()) || existing().gender in ['Putra', 'L']))
+              || (myCoachSpecialty() == 'putri' && ('gender' in existing()) && existing().gender in ['Putri', 'P'])
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly(['position', 'avatarUrl', 'ovr', 'stats', 'goals', 'assists', 'matchesPlayed', 'cleanSheets', 'updatedAt']))
           || (isPlayer()
             && myPlayerId() == playerId

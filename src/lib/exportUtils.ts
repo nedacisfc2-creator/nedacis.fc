@@ -1,8 +1,20 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
-import type { AttendanceRecord, ClubSettings, Player, SemesterReport, TrainingSchedule } from '../types';
+import type { AttendanceRecord, ClubSettings, Player, PlayerGender, SemesterReport, TrainingSchedule } from '../types';
 import { getFutAttributesForPosition } from './futAttributes';
+
+export function genderLabel(gender: Player['gender']): string {
+  return gender === 'Putri' ? 'Putri' : 'Putra';
+}
+
+export function normalizePlayerGender(raw: string): PlayerGender {
+  const norm = raw.trim().toLowerCase().replace(/[^a-z]/g, '');
+  if (['putri', 'p', 'perempuan', 'pr', 'wanita', 'cewek', 'female', 'f', 'w'].includes(norm)) {
+    return 'Putri';
+  }
+  return 'Putra';
+}
 
 export function positionLabel(pos: Player['position']): string {
   switch (pos) {
@@ -64,6 +76,7 @@ export function downloadPlayerReportPdf(
     },
     body: [
       ['Nama Lengkap', player.name],
+      ['Jenis Kelamin', genderLabel(player.gender)],
       ['NISN', player.nisn],
       ['Kelas', player.className],
       ['Posisi & No. Punggung', `${positionLabel(player.position)} — #${player.jerseyNumber}`],
@@ -167,13 +180,14 @@ export function downloadCollectiveReportPdf(
     theme: 'grid',
     headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontSize: 9 },
     styles: { fontSize: 8.5, cellPadding: 2.5 },
-    head: [['No', 'NISN', 'Nama Siswa', 'Kelas', 'Posisi', 'Kehadiran', 'OVR', 'Predikat', 'Deskripsi Raport', 'Status']],
+    head: [['No', 'NISN', 'Nama Siswa', 'Putra/Putri', 'Kelas', 'Posisi', 'Kehadiran', 'OVR', 'Predikat', 'Deskripsi Raport', 'Status']],
     body: players.map((p, idx) => {
       const rep = reportByPlayer.get(p.id);
       return [
         idx + 1,
         p.nisn,
         p.name,
+        p.gender === 'Putri' ? 'Putri' : 'Putra',
         p.className,
         p.position,
         rep ? `${rep.attendancePct}% (${rep.presentCount}/${rep.totalSessions})` : '-',
@@ -192,6 +206,7 @@ export function exportPlayersToSpreadsheet(players: Player[], format: 'xlsx' | '
   const rows = players.map((p) => ({
     NISN: p.nisn,
     'Nama Lengkap': p.name,
+    'Jenis Kelamin': p.gender === 'Putri' ? 'Putri' : 'Putra',
     Kelas: p.className,
     Posisi: p.position,
     'No Punggung': p.jerseyNumber,
@@ -228,6 +243,7 @@ export function exportAttendanceToSpreadsheet(
     const row: Record<string, string | number> = {
       NISN: p.nisn,
       Nama: p.name,
+      'Jenis Kelamin': p.gender === 'Putri' ? 'Putri' : 'Putra',
       Kelas: p.className,
     };
     let hadir = 0;
@@ -253,8 +269,9 @@ export function exportAttendanceToSpreadsheet(
 export function downloadImportTemplate(format: 'xlsx' | 'csv'): void {
   const sample = [
     {
-      NISN: '0091234099',
-      'Nama Lengkap': 'Contoh Siswa Baru',
+      NISN: '0091234098',
+      'Nama Lengkap': 'Contoh Siswa Putra',
+      'Jenis Kelamin': 'Putra',
       Kelas: 'VIII-A',
       Posisi: 'FLK',
       'No Punggung': 15,
@@ -264,6 +281,20 @@ export function downloadImportTemplate(format: 'xlsx' | 'csv'): void {
       DRI: 75,
       DEF: 62,
       PHY: 71,
+    },
+    {
+      NISN: '0091234099',
+      'Nama Lengkap': 'Contoh Siswi Putri',
+      'Jenis Kelamin': 'Putri',
+      Kelas: 'VIII-B',
+      Posisi: 'PIV',
+      'No Punggung': 16,
+      PAC: 73,
+      SHO: 74,
+      PAS: 71,
+      DRI: 76,
+      DEF: 60,
+      PHY: 69,
     },
   ];
   const ws = XLSX.utils.json_to_sheet(sample);
@@ -275,6 +306,7 @@ export function downloadImportTemplate(format: 'xlsx' | 'csv'): void {
 export interface ParsedImportRow {
   nisn: string;
   name: string;
+  gender: PlayerGender;
   className: string;
   position: string;
   jerseyNumber: number;
@@ -306,6 +338,8 @@ export async function parsePlayersSpreadsheet(file: File): Promise<ParsedImportR
     .map((r, idx) => {
       const nisn = pick(r, ['nisn', 'id', 'nomorinduk']).replace(/\.0$/, '');
       const name = pick(r, ['namalengkap', 'nama', 'name', 'namapemain', 'namasiswa']);
+      const genderRaw = pick(r, ['jeniskelamin', 'gender', 'jk', 'kelamin', 'sex', 'kategori', 'putraputri']);
+      const gender = normalizePlayerGender(genderRaw || 'Putra');
       const className = pick(r, ['kelas', 'class', 'classname']) || 'VII-A';
       const position = (pick(r, ['posisi', 'position', 'pos']) || 'FLK').toUpperCase();
       const jersey = Number(pick(r, ['nopunggung', 'jersey', 'jerseynumber', 'nomor']) || 10 + idx);
@@ -319,6 +353,7 @@ export async function parsePlayersSpreadsheet(file: File): Promise<ParsedImportR
       return {
         nisn,
         name,
+        gender,
         className,
         position: ['GK', 'ANC', 'FLK', 'PIV'].includes(position) ? position : 'FLK',
         jerseyNumber: Number.isNaN(jersey) ? 10 : jersey,

@@ -1,6 +1,7 @@
 export type UserRole = 'player' | 'coach' | 'admin';
 
 export type FutsalPosition = 'GK' | 'ANC' | 'FLK' | 'PIV';
+export type PlayerGender = 'Putra' | 'Putri';
 
 export interface FutStats {
   pac: number;
@@ -32,6 +33,7 @@ export interface Player {
   id: string;
   nisn: string;
   name: string;
+  gender: PlayerGender;
   className: string;
   position: FutsalPosition;
   jerseyNumber: number;
@@ -47,7 +49,7 @@ export interface Player {
   updatedAt: string;
 }
 
-export type CoachSpecialty = 'all' | 'gk';
+export type CoachSpecialty = 'putra' | 'putri' | 'gk' | 'all';
 
 export interface CoachActivityPhoto {
   id: string;

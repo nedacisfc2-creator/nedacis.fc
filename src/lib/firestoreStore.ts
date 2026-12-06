@@ -23,7 +23,7 @@ import {
 } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { calculateFutOvr } from './futAttributes';
-import { inferCoachPriority, sortCoaches } from './coachOrder';
+import { inferCoachPriority, normalizeCoachSpecialty, sortCoaches } from './coachOrder';
 import type {
   ActivityType,
   Announcement,
@@ -43,6 +43,7 @@ import type {
   GalleryItem,
   GradePredicate,
   Player,
+  PlayerGender,
   ScheduleStatus,
   SemesterReport,
   SessionUser,
@@ -146,6 +147,14 @@ function docToClubSettings(raw: Record<string, unknown> | undefined): ClubSettin
   };
 }
 
+function normalizePlayerGenderValue(val: unknown): PlayerGender {
+  const norm = String(val || '').trim().toLowerCase().replace(/[^a-z]/g, '');
+  if (['putri', 'p', 'perempuan', 'pr', 'wanita', 'cewek', 'female', 'f', 'w'].includes(norm)) {
+    return 'Putri';
+  }
+  return 'Putra';
+}
+
 function docToPlayer(id: string, d: Record<string, unknown>): Player {
   const pos = (['GK', 'ANC', 'FLK', 'PIV'].includes(String(d.position)) ? d.position : 'FLK') as FutsalPosition;
   const stats = normalizeStats(d.stats);
@@ -153,6 +162,7 @@ function docToPlayer(id: string, d: Record<string, unknown>): Player {
     id: String(d.id || id),
     nisn: String(d.nisn || ''),
     name: String(d.name || ''),
+    gender: normalizePlayerGenderValue(d.gender),
     className: String(d.className || ''),
     position: pos,
     jerseyNumber: Math.max(1, Math.min(99, Number(d.jerseyNumber) || 10)),
@@ -175,11 +185,14 @@ function docToCoach(
   photos: CoachActivityPhoto[] = [],
   codeHint = ''
 ): Coach {
+  const rawSpec = String(d.specialty || '').trim().toLowerCase();
+  const specialty: CoachSpecialty =
+    rawSpec === 'gk' ? 'gk' : rawSpec === 'putri' ? 'putri' : rawSpec === 'putra' ? 'putra' : 'putra';
   return {
     id: String(d.id || id),
     name: String(d.name || ''),
     title: String(d.title || 'Pelatih Futsal'),
-    specialty: d.specialty === 'gk' ? 'gk' : 'all',
+    specialty,
     codeHint,
     avatarUrl: String(d.avatarUrl || ''),
     bio: String(d.bio || ''),
@@ -643,7 +656,9 @@ export async function linkCoachAccount(firebaseUser: User, claimCodeInput: strin
   if (!claim.active || !claim.coachId) {
     throw new Error('Akun pelatih sedang dinonaktifkan oleh Admin.');
   }
-  const coachSpecialty: CoachSpecialty = claim.coachSpecialty === 'gk' ? 'gk' : 'all';
+  const rawSpec = String(claim.coachSpecialty || '');
+  const coachSpecialty: CoachSpecialty =
+    rawSpec === 'gk' || rawSpec === 'putra' || rawSpec === 'putri' || rawSpec === 'all' ? rawSpec : 'all';
 
   const accountRef = doc(db, 'userAccounts', firebaseUser.uid);
   const existingAcc = await getDoc(accountRef);
@@ -901,6 +916,7 @@ export async function seedFirestoreIfNeeded(): Promise<void> {
     const ovr = calculateFutOvr(p.position, p.stats);
     batch.set(doc(db, 'players', p.id), {
       ...p,
+      gender: 'Putra',
       status: 'aktif',
       ovr,
       createdAt: serverTimestamp(),
@@ -913,7 +929,7 @@ export async function seedFirestoreIfNeeded(): Promise<void> {
     });
   }
 
-  // 3. Initial Coaches (Kepala, Asisten, Penjaga Gawang)
+  // 3. Initial Coaches (Tim Putra, Tim Putri / Asisten, Pelatih Penjaga Gawang)
   const initialCoaches: Array<{
     id: string;
     name: string;
@@ -931,7 +947,7 @@ export async function seedFirestoreIfNeeded(): Promise<void> {
       id: 'coach_kepala',
       name: 'Coach Deden Pratama',
       title: 'Pelatih Kepala',
-      specialty: 'all',
+      specialty: 'putra',
       claimCode: 'PELATIH01',
       avatarUrl: '',
       bio: 'Pelatih kepala ekstrakurikuler futsal SMPN 2 Ciamis yang berfokus pada pembinaan teknik dasar, rotasi 1-2-1, dan pembentukan karakter pelajar berprestasi.',
@@ -944,7 +960,7 @@ export async function seedFirestoreIfNeeded(): Promise<void> {
       id: 'coach_asisten',
       name: 'Coach Rizki Fauzan',
       title: 'Asisten Pelatih',
-      specialty: 'all',
+      specialty: 'putra',
       claimCode: 'ASISTEN01',
       avatarUrl: '',
       bio: 'Mendampingi pelatih kepala dalam menyusun latihan fisik, pemanasan spesifik, dan analisis transisi pertandingan.',
@@ -1784,6 +1800,7 @@ export async function updateClubSettings(next: ClubSettings): Promise<ClubSettin
 export async function createPlayer(input: {
   nisn: string;
   name: string;
+  gender?: PlayerGender;
   className: string;
   position: FutsalPosition;
   jerseyNumber: number;
@@ -1801,6 +1818,7 @@ export async function createPlayer(input: {
   }
 
   const id = makeId('ply');
+  const gender: PlayerGender = normalizePlayerGenderValue(input.gender);
   const pos: FutsalPosition = ['GK', 'ANC', 'FLK', 'PIV'].includes(input.position) ? input.position : 'FLK';
   const defaultStats: FutStats =
     pos === 'GK'
@@ -1823,6 +1841,7 @@ export async function createPlayer(input: {
     id,
     nisn,
     name: input.name.trim().slice(0, 100),
+    gender,
     className: input.className.trim().slice(0, 40),
     position: pos,
     jerseyNumber: Math.max(1, Math.min(99, Number(input.jerseyNumber) || 10)),
@@ -1848,6 +1867,7 @@ export async function createPlayer(input: {
     id,
     nisn,
     name: input.name.trim(),
+    gender,
     className: input.className.trim(),
     position: pos,
     jerseyNumber: Math.max(1, Math.min(99, Number(input.jerseyNumber) || 10)),
@@ -1869,6 +1889,7 @@ export async function updatePlayer(
   patch: {
     nisn?: string;
     name?: string;
+    gender?: PlayerGender;
     className?: string;
     position?: FutsalPosition;
     jerseyNumber?: number;
@@ -1888,6 +1909,7 @@ export async function updatePlayer(
   }
 
   const nextPos = patch.position && ['GK', 'ANC', 'FLK', 'PIV'].includes(patch.position) ? patch.position : existing.position;
+  const nextGender: PlayerGender = normalizePlayerGenderValue(patch.gender ?? existing.gender);
   const nextOvr = calculateFutOvr(nextPos, existing.stats);
   const nextStatus = patch.status ?? existing.status;
 
@@ -1900,6 +1922,7 @@ export async function updatePlayer(
   batch.update(doc(db, 'players', existing.id), {
     nisn: nextNisn,
     name: (patch.name ?? existing.name).trim().slice(0, 100),
+    gender: nextGender,
     className: (patch.className ?? existing.className).trim().slice(0, 40),
     position: nextPos,
     jerseyNumber: Math.max(1, Math.min(99, Number(patch.jerseyNumber ?? existing.jerseyNumber) || 10)),
@@ -1974,6 +1997,7 @@ export async function importPlayersBatch(
   rows: Array<{
     nisn: string;
     name: string;
+    gender?: string;
     className: string;
     position: string;
     jerseyNumber: number;
@@ -1998,6 +2022,9 @@ export async function importPlayersBatch(
       continue;
     }
 
+    const genderNorm = String(r.gender || '').trim();
+    const hasGender = genderNorm.length > 0;
+    const parsedGender: PlayerGender = normalizePlayerGenderValue(genderNorm);
     const posRaw = String(r.position || 'FLK').toUpperCase();
     const position: FutsalPosition = (['GK', 'ANC', 'FLK', 'PIV'].includes(posRaw) ? posRaw : 'FLK') as FutsalPosition;
     const statusRaw = String(r.status || 'aktif').toLowerCase();
@@ -2019,6 +2046,7 @@ export async function importPlayersBatch(
       const ovr = calculateFutOvr(position, stats);
       batch.update(doc(db, 'players', existing.id), {
         name: name.slice(0, 100),
+        gender: hasGender ? parsedGender : existing.gender,
         className: String(r.className || existing.className).trim().slice(0, 40),
         position,
         jerseyNumber,
@@ -2049,6 +2077,7 @@ export async function importPlayersBatch(
         id,
         nisn,
         name: name.slice(0, 100),
+        gender: parsedGender,
         className: String(r.className || 'VIII-A').trim().slice(0, 40),
         position,
         jerseyNumber,
@@ -2103,8 +2132,8 @@ export async function createCoach(
   }
 
   const id = makeId('coach');
-  const specialty: CoachSpecialty = input.specialty === 'gk' ? 'gk' : 'all';
-  const title = (input.title || (specialty === 'gk' ? 'Pelatih Penjaga Gawang' : 'Pelatih Futsal')).trim().slice(0, 100);
+  const specialty: CoachSpecialty = normalizeCoachSpecialty(input.specialty);
+  const title = (input.title || (specialty === 'gk' ? 'Pelatih Penjaga Gawang' : specialty === 'putri' ? 'Pelatih Tim Putri' : 'Pelatih Tim Putra')).trim().slice(0, 100);
   const displayOrder =
     Number(input.displayOrder) > 0
       ? Number(input.displayOrder)
@@ -2183,7 +2212,7 @@ export async function patchCoach(
 ): Promise<void> {
   const nextActive = patch.active !== undefined ? patch.active : coach.active;
   const nextSpecialty: CoachSpecialty =
-    patch.specialty !== undefined ? (patch.specialty === 'gk' ? 'gk' : 'all') : coach.specialty;
+    patch.specialty !== undefined ? normalizeCoachSpecialty(patch.specialty) : normalizeCoachSpecialty(coach.specialty);
   const nextOrder = patch.displayOrder !== undefined ? Math.max(1, Number(patch.displayOrder)) : coach.displayOrder;
 
   const secretSnap = await getDoc(doc(db, 'coachSecrets', coach.id));
@@ -2296,10 +2325,11 @@ export async function updateCoachProfile(
     activityPhotos: CoachActivityPhoto[];
   }
 ): Promise<void> {
+  const nextSpecialty = normalizeCoachSpecialty(payload.specialty);
   await updateDoc(doc(db, 'coaches', coach.id), {
     name: payload.name.trim().slice(0, 100),
     title: payload.title.trim().slice(0, 100),
-    specialty: payload.specialty === 'gk' ? 'gk' : 'all',
+    specialty: nextSpecialty,
     displayOrder: Math.max(1, Math.min(999, Number(payload.displayOrder) || 100)),
     avatarUrl: payload.avatarUrl.slice(0, 350000),
     bio: payload.bio.slice(0, 1500),
@@ -2309,11 +2339,11 @@ export async function updateCoachProfile(
     updatedAt: serverTimestamp(),
   });
 
-  if (payload.specialty !== coach.specialty) {
+  if (nextSpecialty !== coach.specialty) {
     const secretSnap = await getDoc(doc(db, 'coachSecrets', coach.id));
     if (secretSnap.exists() && secretSnap.data().claimCode) {
       await updateDoc(doc(db, 'coachClaims', String(secretSnap.data().claimCode)), {
-        coachSpecialty: payload.specialty === 'gk' ? 'gk' : 'all',
+        coachSpecialty: nextSpecialty,
         updatedAt: serverTimestamp(),
       });
     }
@@ -3138,6 +3168,7 @@ export async function restoreFirestoreBackup(payload: Record<string, unknown>): 
     const pid = sanitizeDocId(String(p.id || makeId('ply')), 'ply');
     const nisn = sanitizeDocId(String(p.nisn), '');
     const pos = (['GK', 'ANC', 'FLK', 'PIV'].includes(String(p.position)) ? String(p.position) : 'FLK') as FutsalPosition;
+    const gender: PlayerGender = normalizePlayerGenderValue(p.gender);
     const stats = normalizeStats(p.stats);
     const status = (['aktif', 'cedera', 'nonaktif'].includes(String(p.status)) ? String(p.status) : 'aktif') as Player['status'];
 
@@ -3145,6 +3176,7 @@ export async function restoreFirestoreBackup(payload: Record<string, unknown>): 
       id: pid,
       nisn,
       name: String(p.name).slice(0, 100),
+      gender,
       className: String(p.className || 'VIII-A').slice(0, 40),
       position: pos,
       jerseyNumber: Math.max(1, Math.min(99, Number(p.jerseyNumber) || 10)),
@@ -3173,7 +3205,7 @@ export async function restoreFirestoreBackup(payload: Record<string, unknown>): 
     if (!c.name) continue;
     coachIdx++;
     const cid = sanitizeDocId(String(c.id || makeId('coach')), 'coach');
-    const specialty: CoachSpecialty = c.specialty === 'gk' ? 'gk' : 'all';
+    const specialty: CoachSpecialty = normalizeCoachSpecialty(c.specialty);
     const title = String(c.title || 'Pelatih Futsal').slice(0, 100);
     const claimCodeRaw = String(c.claimCode || '').trim();
     const claimCode = /^[a-zA-Z0-9_-]{4,64}$/.test(claimCodeRaw)
