@@ -15,7 +15,8 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { apiRequest } from '../lib/api';
+import { updateOwnCoachProfile } from '../lib/firestoreStore';
+import { compressImageFileToDataUrl } from '../lib/imageUtils';
 import { sortCoaches } from '../lib/coachOrder';
 import type { ClubSettings, Coach, CoachActivityPhoto, GalleryCategory, GalleryItem } from '../types';
 
@@ -197,7 +198,6 @@ interface CoachBiodataViewProps {
   canEdit?: boolean;
   onOpenAdminCoaches?: () => void;
   currentCoachId?: string;
-  token?: string;
   onFeedback?: (msg: string, isError?: boolean) => void;
 }
 
@@ -207,7 +207,6 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
   canEdit = false,
   onOpenAdminCoaches,
   currentCoachId,
-  token,
   onFeedback,
 }) => {
   const sortedCoaches = useMemo(() => sortCoaches(coaches), [coaches]);
@@ -240,32 +239,13 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
   const myCoach = currentCoachId ? sortedCoaches.find((c) => c.id === currentCoachId) : undefined;
   const selectedCoach = sortedCoaches.find((c) => c.id === selectedCoachId) || myCoach || sortedCoaches[0];
 
-  const resizeSelfImage = (file: File, maxDim: number, quality: number, onReady: (dataUrl: string) => void) => {
-    if (!file.type.startsWith('image/')) {
-      onFeedback?.('Pilih file gambar (JPG, PNG, atau WebP).', true);
-      return;
+  const resizeSelfImage = async (file: File, maxDim: number, onReady: (dataUrl: string) => void) => {
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, { maxDimension: maxDim, maxBytes: 280000 });
+      onReady(dataUrl);
+    } catch (err) {
+      onFeedback?.(err instanceof Error ? err.message : 'File gambar tidak dapat dibaca.', true);
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = String(reader.result || '');
-      const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, w, h);
-          onReady(canvas.toDataURL('image/jpeg', quality));
-        }
-      };
-      img.onerror = () => onFeedback?.('File gambar tidak dapat dibaca.', true);
-      img.src = rawUrl;
-    };
-    reader.readAsDataURL(file);
   };
 
   const openSelfEditor = () => {
@@ -287,28 +267,24 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
 
   const handleSaveSelfProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || !myCoach) return;
+    if (!myCoach) return;
     setSavingSelf(true);
     try {
-      await apiRequest('/api/coaches/me/profile', {
-        method: 'PUT',
-        token,
-        body: {
-          name: selfForm.name,
-          title: selfForm.title,
-          avatarUrl: selfForm.avatarUrl.trim(),
-          license: selfForm.license.trim(),
-          bio: selfForm.bio.trim(),
-          playingHistory: selfForm.playingHistoryText
-            .split('\n')
-            .map((s) => s.trim())
-            .filter(Boolean),
-          coachingHistory: selfForm.coachingHistoryText
-            .split('\n')
-            .map((s) => s.trim())
-            .filter(Boolean),
-          activityPhotos: selfForm.activityPhotos,
-        },
+      await updateOwnCoachProfile(myCoach, {
+        name: selfForm.name,
+        title: selfForm.title,
+        avatarUrl: selfForm.avatarUrl.trim(),
+        license: selfForm.license.trim(),
+        bio: selfForm.bio.trim(),
+        playingHistory: selfForm.playingHistoryText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        coachingHistory: selfForm.coachingHistoryText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        activityPhotos: selfForm.activityPhotos,
       });
       setEditingSelf(false);
       onFeedback?.('Biodata, lisensi, history, dan foto kegiatan Anda berhasil disimpan.');
@@ -343,7 +319,7 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
             <Pencil className="w-4 h-4" />
             <span>Edit Biodata Pelatih di Admin</span>
           </button>
-        ) : myCoach && token ? (
+        ) : myCoach ? (
           <button
             type="button"
             onClick={() => (editingSelf ? setEditingSelf(false) : openSelfEditor())}
@@ -431,10 +407,10 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={(e) => {
+                      onChange={(e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
-                      resizeSelfImage(file, 480, 0.86, (dataUrl) => {
+                      void resizeSelfImage(file, 480, (dataUrl) => {
                         setSelfForm((prev) => ({ ...prev, avatarUrl: dataUrl }));
                         onFeedback?.('Foto profil siap disimpan.');
                       });
@@ -539,12 +515,12 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
                 <input
                   type="file"
                   accept="image/*"
-                  onChange={(e) => {
+                    onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    resizeSelfImage(file, 960, 0.84, (dataUrl) => {
+                    void resizeSelfImage(file, 960, (dataUrl) => {
                       const newItem: CoachActivityPhoto = {
-                        id: `cph-${Date.now()}`,
+                        id: `cph_${Date.now()}`,
                         imageUrl: dataUrl,
                         caption: actCaption.trim() || 'Dokumentasi Kegiatan Pelatih',
                         date: actDate,

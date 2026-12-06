@@ -59,7 +59,42 @@ import { QrCameraScanner, QrDisplay } from './QrComponents';
 import { IdCardGenerator } from './IdCardGenerator';
 import { TrainingProgramStudio } from './TrainingProgramStudio';
 import { CoachBiodataView, GalleryView } from './ShowcaseViews';
-import { apiRequest } from '../lib/api';
+import {
+  type LiveStoreState,
+  activateScheduleSession,
+  closeScheduleSession,
+  createAnnouncement,
+  createCoach,
+  createGalleryItem,
+  createPlayer,
+  createSchedule,
+  deleteAnnouncement,
+  deleteCoach,
+  deleteGalleryItem,
+  deletePlayer,
+  deleteSchedule,
+  evaluatePlayer,
+  exportFirestoreBackup,
+  getAdminPasscodeSetupState,
+  importPlayersBatch,
+  markAttendance,
+  patchCoach,
+  publishAllDraftReports,
+  remindSchedule,
+  reorderCoaches,
+  restoreFirestoreBackup,
+  saveSemesterReport,
+  updateAdminPasscode,
+  updateClubSettings,
+  updateCoachProfile,
+  updateGalleryItem,
+  updatePlayer,
+  updatePlayerPosition,
+  updateSchedule,
+  type AdminPasscodeMode,
+} from '../lib/firestoreStore';
+import { auth } from '../lib/firebase';
+import { compressImageFileToDataUrl } from '../lib/imageUtils';
 import { inferCoachPriority, sortCoaches } from '../lib/coachOrder';
 import { calculateFutOvr, getFutAttributesForPosition } from '../lib/futAttributes';
 import {
@@ -102,9 +137,9 @@ interface CoachAdminViewsProps {
   semesters: string[];
   currentSemester: string;
   clubSettings: ClubSettings;
-  token: string;
+  storeState: LiveStoreState;
+  actorName: string;
   onFeedback: (msg: string, isError?: boolean) => void;
-  onReloadData?: () => void;
 }
 
 function previewOvr(position: FutsalPosition, stats: FutStats): number {
@@ -129,9 +164,9 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   semesters,
   currentSemester,
   clubSettings,
-  token,
+  storeState,
+  actorName,
   onFeedback,
-  onReloadData,
 }) => {
   const sortedCoaches = useMemo(() => sortCoaches(coaches), [coaches]);
   const isGkCoach = role === 'coach' && coachSpecialty === 'gk';
@@ -251,9 +286,24 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const [savingSettings, setSavingSettings] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
 
+  // Admin Passcode security card state
+  const [adminCodeMode, setAdminCodeMode] = useState<AdminPasscodeMode>('firestore_configured');
+  const [curAdminCode, setCurAdminCode] = useState('');
+  const [newAdminCode, setNewAdminCode] = useState('');
+  const [confirmAdminCode, setConfirmAdminCode] = useState('');
+  const [savingAdminCode, setSavingAdminCode] = useState(false);
+
   React.useEffect(() => {
     setSettingsForm(clubSettings);
   }, [clubSettings]);
+
+  React.useEffect(() => {
+    if (role === 'admin' && auth.currentUser) {
+      getAdminPasscodeSetupState(auth.currentUser)
+        .then((s) => setAdminCodeMode(s.mode))
+        .catch(() => {});
+    }
+  }, [role]);
 
   const activeStats = evalStats || selectedPlayer?.stats || { pac: 70, sho: 70, pas: 70, dri: 70, def: 70, phy: 70 };
   const activePosition: FutsalPosition = evalPosition || selectedPlayer?.position || 'FLK';
@@ -306,13 +356,9 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     if (!selectedPlayer || savingEvalPos) return;
     setSavingEvalPos(true);
     try {
-      const res = await apiRequest<{ player: Player }>(`/api/players/${selectedPlayer.id}/position`, {
-        method: 'PATCH',
-        token,
-        body: { position: nextPos },
-      });
-      setEvalPosition(res.player.position);
-      onFeedback(`Posisi ${res.player.name} diubah ke ${res.player.position} & disinkronkan ke semua akun.`);
+      await updatePlayerPosition(selectedPlayer, nextPos);
+      setEvalPosition(nextPos);
+      onFeedback(`Posisi ${selectedPlayer.name} diubah ke ${nextPos} & disinkronkan ke semua akun.`);
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal memperbarui posisi pemain.', true);
     } finally {
@@ -325,28 +371,28 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     if (!selectedPlayer) return;
     setSavingEval(true);
     try {
-      const res = await apiRequest<{ player: Player }>(`/api/players/${selectedPlayer.id}/evaluate`, {
-        method: 'POST',
-        token,
-        body: {
-          position: activePosition,
-          stats: activeStats,
-          context: evalContext,
-          matchTitle: evalMatchTitle || undefined,
-          goalsAdded: evalGoals,
-          assistsAdded: evalAssists,
-          cleanSheetsAdded: evalCleanSheets,
-          notes: evalNotes,
-        },
+      const updated = await evaluatePlayer({
+        player: selectedPlayer,
+        position: activePosition,
+        evaluatorName: actorName,
+        evaluatorRole: role === 'admin' ? 'admin' : 'coach',
+        context: evalContext,
+        matchTitle: evalMatchTitle.trim() || 'Evaluasi Latihan',
+        stats: activeStats,
+        goalsAdded: evalGoals,
+        assistsAdded: evalAssists,
+        cleanSheetsAdded: evalCleanSheets,
+        matchesAdded: 1,
+        notes: evalNotes,
       });
-      setEvalStats({ ...res.player.stats });
-      setEvalPosition(res.player.position);
+      setEvalStats({ ...updated.stats });
+      setEvalPosition(updated.position);
       setEvalGoals(0);
       setEvalAssists(0);
       setEvalCleanSheets(0);
       setEvalNotes('');
       setEvalMatchTitle('');
-      onFeedback(`Kartu FUT ${res.player.name} (${res.player.position}) berhasil diperbarui ke OVR ${res.player.ovr}.`);
+      onFeedback(`Kartu FUT ${updated.name} (${updated.position}) berhasil diperbarui ke OVR ${updated.ovr}.`);
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan evaluasi FUT.', true);
     } finally {
@@ -355,8 +401,10 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   };
 
   const handleActivateSession = async (scheduleId: string) => {
+    const target = schedules.find((s) => s.id === scheduleId);
+    if (!target) return;
     try {
-      await apiRequest(`/api/schedules/${scheduleId}/activate-session`, { method: 'POST', token });
+      await activateScheduleSession(target);
       onFeedback('Sesi latihan diaktifkan! Barcode absensi kini muncul untuk seluruh siswa.');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal mengaktifkan sesi.', true);
@@ -364,12 +412,10 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   };
 
   const handleCloseSession = async (scheduleId: string) => {
+    const target = schedules.find((s) => s.id === scheduleId);
+    if (!target) return;
     try {
-      await apiRequest(`/api/schedules/${scheduleId}/close-session`, {
-        method: 'POST',
-        token,
-        body: { markAbsentAlpa: true },
-      });
+      await closeScheduleSession(target, visiblePlayers, attendance, actorName);
       onFeedback('Sesi latihan ditutup & rekap absensi otomatis disimpan.');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menutup sesi.', true);
@@ -379,10 +425,13 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const handleMarkAttendance = async (playerId: string, status: AttendanceStatus) => {
     if (!activeSchedule) return;
     try {
-      await apiRequest('/api/attendance/mark', {
-        method: 'POST',
-        token,
-        body: { scheduleId: activeSchedule.id, playerId, status, method: 'manual' },
+      await markAttendance({
+        scheduleId: activeSchedule.id,
+        playerId,
+        players,
+        status,
+        method: 'manual',
+        recordedBy: actorName,
       });
       onFeedback('Status kehadiran diperbarui.');
     } catch (err) {
@@ -396,10 +445,13 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       return;
     }
     try {
-      await apiRequest('/api/attendance/mark', {
-        method: 'POST',
-        token,
-        body: { scheduleId: activeSchedule.id, nisn: decoded, status: 'hadir', method: 'barcode_pelatih' },
+      await markAttendance({
+        scheduleId: activeSchedule.id,
+        qrCode: decoded,
+        players,
+        status: 'hadir',
+        method: 'barcode_pelatih',
+        recordedBy: actorName,
       });
       onFeedback('Absensi barcode siswa berhasil dicatat HADIR.');
     } catch (err) {
@@ -411,35 +463,29 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     e.preventDefault();
     try {
       if (editingScheduleId) {
-        await apiRequest(`/api/schedules/${editingScheduleId}`, {
-          method: 'PUT',
-          token,
-          body: {
-            title: schTitle,
-            activityType: schType,
-            date: schDate,
-            startTime: schStart,
-            endTime: schEnd,
-            location: schLocation,
-            notes: schNotes,
-            status: 'diubah',
-          },
+        await updateSchedule(editingScheduleId, {
+          title: schTitle,
+          activityType: schType,
+          date: schDate,
+          startTime: schStart,
+          endTime: schEnd,
+          location: schLocation,
+          coachName: actorName,
+          notes: schNotes,
+          status: 'diubah',
         });
         onFeedback('Jadwal diperbarui dan notifikasi perubahan terkirim.');
       } else {
-        await apiRequest('/api/schedules', {
-          method: 'POST',
-          token,
-          body: {
-            title: schTitle,
-            activityType: schType,
-            date: schDate,
-            startTime: schStart,
-            endTime: schEnd,
-            location: schLocation,
-            notes: schNotes,
-            semester: currentSemester,
-          },
+        await createSchedule({
+          title: schTitle,
+          activityType: schType,
+          date: schDate,
+          startTime: schStart,
+          endTime: schEnd,
+          location: schLocation,
+          coachName: actorName,
+          notes: schNotes,
+          semester: currentSemester,
         });
         onFeedback('Jadwal latihan baru diterbitkan dan notifikasi dikirim ke tim.');
       }
@@ -455,10 +501,13 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const handlePublishAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiRequest('/api/announcements', {
-        method: 'POST',
-        token,
-        body: { title: annTitle, content: annContent, category: annCategory, pinned: annPinned },
+      await createAnnouncement({
+        title: annTitle,
+        content: annContent,
+        category: annCategory,
+        pinned: annPinned,
+        authorName: actorName,
+        authorRole: role === 'admin' ? 'admin' : 'coach',
       });
       setAnnTitle('');
       setAnnContent('');
@@ -491,17 +540,18 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   };
 
   const handleSaveReport = async (playerId: string, status: 'draft' | 'final') => {
+    const targetPlayer = players.find((p) => p.id === playerId);
+    if (!targetPlayer) return;
     try {
-      await apiRequest('/api/reports/save', {
-        method: 'POST',
-        token,
-        body: {
-          semester: reportSemester,
-          playerId,
-          predicate: repPredicate,
-          description: repDescription,
-          status,
-        },
+      await saveSemesterReport({
+        semester: reportSemester,
+        player: targetPlayer,
+        schedules,
+        attendance,
+        predicate: repPredicate,
+        description: repDescription,
+        coachName: actorName,
+        status,
       });
       setEditingReportPlayerId(null);
       onFeedback(
@@ -516,11 +566,14 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   const handlePublishAllDrafts = async () => {
     try {
-      const res = await apiRequest<{ publishedCount: number }>('/api/reports/publish-all', {
-        method: 'POST',
-        token,
-        body: { semester: reportSemester },
-      });
+      const res = await publishAllDraftReports(
+        reportSemester,
+        visiblePlayers,
+        reports,
+        schedules,
+        attendance,
+        actorName
+      );
       onFeedback(`${res.publishedCount} raport draft diterbitkan & notifikasi dikirim ke siswa.`);
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menerbitkan raport.', true);
@@ -532,72 +585,44 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       ? '/src/assets/images/player_avatar_keeper_1796372632249.jpg'
       : '/src/assets/images/player_avatar_striker_1796372632093.jpg';
 
-  const handlePlayerPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePlayerPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       onFeedback('Pilih file gambar foto pemain (JPG, PNG, atau WebP).', true);
-      e.target.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = String(reader.result || '');
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 420;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
-          setPAvatar(dataUrl);
-          onFeedback('Foto pemain siap disimpan.');
-        }
-      };
-      img.onerror = () => {
-        onFeedback('File gambar tidak dapat dibaca.', true);
-      };
-      img.src = rawUrl;
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, { maxDimension: 420, maxBytes: 280000 });
+      setPAvatar(dataUrl);
+      onFeedback('Foto pemain siap disimpan.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'File gambar tidak dapat dibaca.', true);
+    }
   };
 
   const handleSavePlayer = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       if (editingPlayer) {
-        await apiRequest(`/api/players/${editingPlayer.id}`, {
-          method: 'PUT',
-          token,
-          body: {
-            nisn: pNisn,
-            name: pName,
-            className: pClass,
-            position: pPos,
-            jerseyNumber: pJersey,
-            avatarUrl: pAvatar.trim(),
-          },
+        await updatePlayer(editingPlayer, {
+          nisn: pNisn,
+          name: pName,
+          className: pClass,
+          position: pPos,
+          jerseyNumber: pJersey,
+          avatarUrl: pAvatar.trim(),
         });
         onFeedback('Data dan foto pemain diperbarui.');
       } else {
-        await apiRequest('/api/players', {
-          method: 'POST',
-          token,
-          body: {
-            nisn: pNisn,
-            name: pName,
-            className: pClass,
-            position: pPos,
-            jerseyNumber: pJersey,
-            avatarUrl: pAvatar.trim(),
-          },
+        await createPlayer({
+          nisn: pNisn,
+          name: pName,
+          className: pClass,
+          position: pPos,
+          jerseyNumber: pJersey,
+          avatarUrl: pAvatar.trim(),
         });
         onFeedback('Pemain baru berhasil ditambahkan.');
       }
@@ -631,11 +656,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     if (!importPreview) return;
     setImporting(true);
     try {
-      const res = await apiRequest<{ inserted: number; updated: number; errors: string[] }>('/api/players/import', {
-        method: 'POST',
-        token,
-        body: { rows: importPreview },
-      });
+      const res = await importPlayersBatch(players, importPreview);
       setImportPreview(null);
       onFeedback(`Impor selesai: ${res.inserted} pemain baru, ${res.updated} diperbarui.`);
     } catch (err) {
@@ -648,23 +669,19 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const handleCreateCoach = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await apiRequest<{ coach: Coach }>('/api/coaches', {
-        method: 'POST',
-        token,
-        body: {
-          name: coachName,
-          title: coachTitle,
-          specialty: coachSpecialtyForm,
-          displayOrder: coachOrderForm.trim() ? Number(coachOrderForm) : undefined,
-          accessCode: coachCode,
-        },
+      const created = await createCoach(coaches, {
+        name: coachName,
+        title: coachTitle,
+        specialty: coachSpecialtyForm,
+        displayOrder: coachOrderForm.trim() ? Number(coachOrderForm) : undefined,
+        accessCode: coachCode,
       });
-      setLastCreatedCoachCode({ name: res.coach.name, code: coachCode });
+      setLastCreatedCoachCode({ name: created.name, code: coachCode });
       setCoachName('');
       setCoachCode('');
       setCoachOrderForm('');
       setCoachSpecialtyForm('all');
-      onFeedback(`Akun pelatih ${res.coach.name} berhasil dibuat.`);
+      onFeedback(`Akun pelatih ${created.name} berhasil dibuat.`);
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal membuat akun pelatih.', true);
     }
@@ -678,11 +695,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     nextOrder.splice(targetIndex, 0, moved);
     setReorderingCoaches(true);
     try {
-      await apiRequest('/api/coaches/reorder', {
-        method: 'PUT',
-        token,
-        body: { orderedIds: nextOrder.map((c) => c.id) },
-      });
+      await reorderCoaches(nextOrder.map((c) => c.id));
       onFeedback('Urutan tampil Biodata Pelatih berhasil diperbarui.');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal mengubah urutan pelatih.', true);
@@ -691,32 +704,22 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     }
   };
 
-  const resizeImageFile = (file: File, maxDim: number, quality: number, onReady: (dataUrl: string) => void) => {
+  const resizeImageFile = async (
+    file: File,
+    maxDim: number,
+    _quality: number,
+    onReady: (dataUrl: string) => void
+  ) => {
     if (!file.type.startsWith('image/')) {
       onFeedback('Pilih file gambar (JPG, PNG, atau WebP).', true);
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = String(reader.result || '');
-      const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, w, h);
-          onReady(canvas.toDataURL('image/jpeg', quality));
-        }
-      };
-      img.onerror = () => onFeedback('File gambar tidak dapat dibaca.', true);
-      img.src = rawUrl;
-    };
-    reader.readAsDataURL(file);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, { maxDimension: maxDim, maxBytes: 280000 });
+      onReady(dataUrl);
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'File gambar tidak dapat dibaca.', true);
+    }
   };
 
   const openCoachProfileEditor = (c: Coach) => {
@@ -739,29 +742,27 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const handleSaveCoachProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingCoachId) return;
+    const targetCoach = coaches.find((c) => c.id === editingCoachId);
+    if (!targetCoach) return;
     setSavingCoachProfile(true);
     try {
-      await apiRequest(`/api/coaches/${editingCoachId}/profile`, {
-        method: 'PUT',
-        token,
-        body: {
-          name: coachBioForm.name,
-          title: coachBioForm.title,
-          specialty: coachBioForm.specialty,
-          displayOrder: coachBioForm.displayOrder,
-          avatarUrl: coachBioForm.avatarUrl.trim(),
-          license: coachBioForm.license.trim(),
-          bio: coachBioForm.bio.trim(),
-          playingHistory: coachBioForm.playingHistoryText
-            .split('\n')
-            .map((s) => s.trim())
-            .filter(Boolean),
-          coachingHistory: coachBioForm.coachingHistoryText
-            .split('\n')
-            .map((s) => s.trim())
-            .filter(Boolean),
-          activityPhotos: coachBioForm.activityPhotos,
-        },
+      await updateCoachProfile(targetCoach, {
+        name: coachBioForm.name,
+        title: coachBioForm.title,
+        specialty: coachBioForm.specialty,
+        displayOrder: coachBioForm.displayOrder,
+        avatarUrl: coachBioForm.avatarUrl.trim(),
+        license: coachBioForm.license.trim(),
+        bio: coachBioForm.bio.trim(),
+        playingHistory: coachBioForm.playingHistoryText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        coachingHistory: coachBioForm.coachingHistoryText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        activityPhotos: coachBioForm.activityPhotos,
       });
       setEditingCoachId(null);
       onFeedback('Biodata, urutan, history, lisensi, dan foto kegiatan pelatih berhasil disimpan.');
@@ -775,7 +776,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const handleDownloadBackup = async () => {
     setBackupBusy(true);
     try {
-      const backup = await apiRequest<Record<string, unknown>>('/api/admin/backup', { token });
+      const backup = await exportFirestoreBackup(storeState);
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -801,15 +802,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as Record<string, unknown>;
-      const res = await apiRequest<{ ok: boolean; counts: { players: number; coaches: number; gallery: number; schedules: number } }>(
-        '/api/admin/restore',
-        {
-          method: 'POST',
-          token,
-          body: parsed,
-        }
-      );
-      onReloadData?.();
+      const res = await restoreFirestoreBackup(parsed);
       onFeedback(
         `Database berhasil dipulihkan (${res.counts.players} pemain, ${res.counts.coaches} pelatih, ${res.counts.gallery} foto galeri).`
       );
@@ -829,29 +822,23 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     setSavingGallery(true);
     try {
       if (editingGalleryId) {
-        await apiRequest(`/api/gallery/${editingGalleryId}`, {
-          method: 'PUT',
-          token,
-          body: {
-            title: galTitle,
-            category: galCategory,
-            eventDate: galEventDate,
-            caption: galCaption,
-            imageUrl: galImageUrl.trim(),
-          },
+        await updateGalleryItem(editingGalleryId, {
+          title: galTitle,
+          category: galCategory,
+          eventDate: galEventDate,
+          caption: galCaption,
+          imageUrl: galImageUrl.trim(),
+          uploadedBy: actorName,
         });
         onFeedback('Foto galeri berhasil diperbarui.');
       } else {
-        await apiRequest('/api/gallery', {
-          method: 'POST',
-          token,
-          body: {
-            title: galTitle,
-            category: galCategory,
-            eventDate: galEventDate,
-            caption: galCaption,
-            imageUrl: galImageUrl.trim(),
-          },
+        await createGalleryItem({
+          title: galTitle,
+          category: galCategory,
+          eventDate: galEventDate,
+          caption: galCaption,
+          imageUrl: galImageUrl.trim(),
+          uploadedBy: actorName,
         });
         onFeedback('Foto kegiatan tim berhasil ditambahkan ke Galeri.');
       }
@@ -866,92 +853,76 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     }
   };
 
-  const handleLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       onFeedback('Pilih file gambar (PNG, JPG, WebP, atau SVG).', true);
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = String(reader.result || '');
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 420;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/png');
-          setSettingsForm((prev) => ({ ...prev, logoUrl: dataUrl }));
-          onFeedback('Logo siap diterapkan. Klik Simpan Pengaturan untuk menyimpan permanen.');
-        }
-      };
-      img.onerror = () => {
-        onFeedback('File gambar tidak dapat dibaca.', true);
-      };
-      img.src = rawUrl;
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, { maxDimension: 420, maxBytes: 260000 });
+      setSettingsForm((prev) => ({ ...prev, logoUrl: dataUrl }));
+      onFeedback('Logo siap diterapkan. Klik Simpan Pengaturan untuk menyimpan permanen.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'File gambar tidak dapat dibaca.', true);
+    }
   };
 
-  const handleHeroFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleHeroFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       onFeedback('Pilih file gambar (PNG, JPG, WebP, atau SVG).', true);
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = String(reader.result || '');
-      const img = new Image();
-      img.onload = () => {
-        const maxW = 1440;
-        const scale = Math.min(1, maxW / img.width);
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-          setSettingsForm((prev) => ({ ...prev, heroImageUrl: dataUrl }));
-          onFeedback('Gambar beranda siap diterapkan. Klik Simpan Pengaturan untuk menyimpan permanen.');
-        }
-      };
-      img.onerror = () => {
-        onFeedback('File gambar tidak dapat dibaca.', true);
-      };
-      img.src = rawUrl;
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, { maxDimension: 1280, maxBytes: 380000 });
+      setSettingsForm((prev) => ({ ...prev, heroImageUrl: dataUrl }));
+      onFeedback('Gambar beranda siap diterapkan. Klik Simpan Pengaturan untuk menyimpan permanen.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'File gambar tidak dapat dibaca.', true);
+    }
   };
 
   const handleSaveClubSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingSettings(true);
     try {
-      await apiRequest<{ clubSettings: ClubSettings }>('/api/settings/club', {
-        method: 'PUT',
-        token,
-        body: settingsForm,
-      });
+      await updateClubSettings(settingsForm);
       onFeedback('Pengaturan sekolah, logo, beranda & sosial media berhasil disimpan & disinkronkan.');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.', true);
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleUpdateAdminPasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!auth.currentUser) return;
+    if (newAdminCode.trim().length < 6) {
+      onFeedback('Kode akses Admin baru minimal 6 karakter.', true);
+      return;
+    }
+    if (newAdminCode.trim() !== confirmAdminCode.trim()) {
+      onFeedback('Konfirmasi kode akses baru tidak cocok.', true);
+      return;
+    }
+    setSavingAdminCode(true);
+    try {
+      await updateAdminPasscode(auth.currentUser, curAdminCode, newAdminCode);
+      setCurAdminCode('');
+      setNewAdminCode('');
+      setConfirmAdminCode('');
+      setAdminCodeMode('firestore_configured');
+      onFeedback('Kode akses Admin berhasil diperbarui.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal memperbarui kode akses Admin.', true);
+    } finally {
+      setSavingAdminCode(false);
     }
   };
 
@@ -961,8 +932,10 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       <TrainingProgramStudio
         programs={programs}
         players={visiblePlayers}
+        evaluations={evaluations}
         clubSettings={clubSettings}
-        token={token}
+        currentSemester={currentSemester}
+        actorName={actorName}
         onFeedback={onFeedback}
         onScheduleCreated={() => onChangeTab('schedule')}
       />
@@ -1007,7 +980,6 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           onChangeTab('admin');
         }}
         currentCoachId={role === 'coach' ? coachId : undefined}
-        token={token}
         onFeedback={onFeedback}
       />
     );
@@ -1792,7 +1764,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     type="button"
                     title="Kirim Pengingat Dini"
                     onClick={async () => {
-                      await apiRequest(`/api/schedules/${s.id}/remind`, { method: 'POST', token });
+                      await remindSchedule(s);
                       onFeedback(`Notifikasi pengingat dini dikirim untuk "${s.title}".`);
                     }}
                     className="p-2 rounded-lg border border-slate-200 hover:bg-amber-50 text-amber-700"
@@ -1821,7 +1793,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     type="button"
                     title="Hapus Jadwal"
                     onClick={async () => {
-                      await apiRequest(`/api/schedules/${s.id}`, { method: 'DELETE', token });
+                      await deleteSchedule(s.id);
                       onFeedback('Jadwal dihapus.');
                     }}
                     className="p-2 rounded-lg border border-slate-200 hover:bg-rose-50 text-rose-600"
@@ -1897,7 +1869,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 <button
                   type="button"
                   onClick={async () => {
-                    await apiRequest(`/api/announcements/${a.id}`, { method: 'DELETE', token });
+                    await deleteAnnouncement(a.id);
                     onFeedback('Pengumuman dihapus.');
                   }}
                   className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"
@@ -2375,6 +2347,76 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             </div>
           </form>
 
+          {/* Admin Security & Passcode Card */}
+          <form onSubmit={handleUpdateAdminPasscode} className="mt-6 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+              <div>
+                <h3 className="font-display font-bold text-lg text-slate-900 flex items-center gap-2">
+                  <KeyRound className="w-5 h-5 text-amber-600" />
+                  <span>Keamanan Akun Admin (Google + Kode Akses)</span>
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Akun Google terhubung:{' '}
+                  <span className="font-mono font-semibold text-slate-900">
+                    {auth.currentUser?.email || 'Terhubung ke Google'}
+                  </span>
+                </p>
+              </div>
+              {adminCodeMode !== 'env' && (
+                <button
+                  type="submit"
+                  disabled={savingAdminCode}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-2 shrink-0"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{savingAdminCode ? 'Menyimpan...' : 'Perbarui Kode Akses Admin'}</span>
+                </button>
+              )}
+            </div>
+
+            {adminCodeMode === 'env' ? (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                Kode akses Admin saat ini dikelola langsung melalui environment server.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Kode Akses Saat Ini</label>
+                  <input
+                    type="password"
+                    required={adminCodeMode === 'firestore_configured'}
+                    value={curAdminCode}
+                    onChange={(e) => setCurAdminCode(e.target.value)}
+                    placeholder="Masukkan kode lama"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Kode Akses Baru (min. 6 karakter)</label>
+                  <input
+                    type="password"
+                    required
+                    value={newAdminCode}
+                    onChange={(e) => setNewAdminCode(e.target.value)}
+                    placeholder="Kode baru"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Konfirmasi Kode Baru</label>
+                  <input
+                    type="password"
+                    required
+                    value={confirmAdminCode}
+                    onChange={(e) => setConfirmAdminCode(e.target.value)}
+                    placeholder="Ulangi kode baru"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 font-mono text-sm"
+                  />
+                </div>
+              </div>
+            )}
+          </form>
+
           {/* Database Backup & Restore Card */}
           <div className="mt-6 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
@@ -2384,7 +2426,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   <span>Backup & Pulihkan Database (.json)</span>
                 </h3>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  Lingkungan Preview dan aplikasi yang sudah di-Publish berjalan di container terpisah dengan penyimpanan lokal masing-masing. Unduh file backup dari Preview lalu pulihkan di halaman Publish agar seluruh data pemain, pelatih, jadwal, galeri, dan penilaian ikut terbawa.
+                  Seluruh data sudah tersimpan permanen di Cloud Firestore dan tersinkron otomatis antara Preview, Publish, serta semua perangkat. Gunakan fitur ini untuk mengunduh cadangan arsip tahunan atau memulihkan data dari file JSON cadangan.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -2693,7 +2735,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
-                            await apiRequest(`/api/players/${p.id}`, { method: 'DELETE', token });
+                            await deletePlayer(p);
                             onFeedback(`${p.name} dihapus dari daftar.`);
                           }}
                           className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"
@@ -3149,11 +3191,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                       type="button"
                       onClick={async () => {
                         const nextSpec: CoachSpecialty = c.specialty === 'gk' ? 'all' : 'gk';
-                        await apiRequest(`/api/coaches/${c.id}`, {
-                          method: 'PATCH',
-                          token,
-                          body: { specialty: nextSpec },
-                        });
+                        await patchCoach(c, { specialty: nextSpec });
                         onFeedback(
                           nextSpec === 'gk'
                             ? `${c.name} diubah ke Role Pelatih Penjaga Gawang (GK).`
@@ -3167,11 +3205,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        await apiRequest(`/api/coaches/${c.id}`, {
-                          method: 'PATCH',
-                          token,
-                          body: { active: !c.active },
-                        });
+                        await patchCoach(c, { active: !c.active });
                         onFeedback(`Status pelatih ${c.name} diperbarui.`);
                       }}
                       className="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -3181,7 +3215,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        await apiRequest(`/api/coaches/${c.id}`, { method: 'DELETE', token });
+                        await deleteCoach(c);
                         onFeedback('Akun pelatih dihapus.');
                       }}
                       className="p-2 rounded-lg hover:bg-rose-50 text-rose-600"
@@ -3370,7 +3404,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
-                            await apiRequest(`/api/gallery/${item.id}`, { method: 'DELETE', token });
+                            await deleteGalleryItem(item.id);
                             onFeedback('Foto kegiatan dihapus dari galeri.');
                           }}
                           className="min-h-[34px] px-2.5 py-1 rounded-lg border border-rose-200 text-xs font-semibold text-rose-600 hover:bg-rose-50"

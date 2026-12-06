@@ -31,7 +31,13 @@ import { QrCameraScanner, QrDisplay } from './QrComponents';
 import { IdCardGenerator } from './IdCardGenerator';
 import { CoachBiodataView, GalleryView } from './ShowcaseViews';
 import { downloadPlayerReportPdf, positionLabel } from '../lib/exportUtils';
-import { apiRequest } from '../lib/api';
+import {
+  scanSessionAttendance,
+  updateOwnPlayerAvatar,
+  updateOwnPlayerPosition,
+} from '../lib/firestoreStore';
+import { calculateFutOvr } from '../lib/futAttributes';
+import { compressImageFileToDataUrl } from '../lib/imageUtils';
 
 export type PlayerTab = 'home' | 'attendance' | 'schedule' | 'report' | 'idcard' | 'gallery' | 'coaches';
 
@@ -49,7 +55,6 @@ interface PlayerViewsProps {
   reports: SemesterReport[];
   currentSemester: string;
   clubSettings: ClubSettings;
-  token: string;
   onFeedback: (msg: string, isError?: boolean) => void;
 }
 
@@ -67,7 +72,6 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
   reports,
   currentSemester,
   clubSettings,
-  token,
   onFeedback,
 }) => {
   const [scanSubmitting, setScanSubmitting] = useState(false);
@@ -124,11 +128,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
     if (scanSubmitting) return;
     setScanSubmitting(true);
     try {
-      const res = await apiRequest<{ schedule: TrainingSchedule }>('/api/attendance/scan-session', {
-        method: 'POST',
-        token,
-        body: { code: rawCode, scheduleId: activeSession?.id },
-      });
+      const res = await scanSessionAttendance(rawCode, player);
       onFeedback(`Absensi tercatat HADIR untuk "${res.schedule.title}".`);
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal memproses barcode absensi.', true);
@@ -141,68 +141,32 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
     Boolean(player.avatarUrl) &&
     !player.avatarUrl.startsWith('/src/assets/images/player_avatar_');
 
-  const handleOwnPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleOwnPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      onFeedback('Pilih file gambar foto (JPG, PNG, atau WebP).', true);
-      e.target.value = '';
-      return;
-    }
 
     setUploadingPhoto(true);
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = String(reader.result || '');
-      const img = new Image();
-      img.onload = async () => {
-        try {
-          const maxDim = 420;
-          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-          const w = Math.max(1, Math.round(img.width * scale));
-          const h = Math.max(1, Math.round(img.height * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) throw new Error('Canvas tidak tersedia.');
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
-          await apiRequest<{ player: Player }>('/api/players/me/avatar', {
-            method: 'PATCH',
-            token,
-            body: { avatarUrl: dataUrl },
-          });
-          onFeedback('Foto profil berhasil diperbarui di Kartu FUT & Kartu ID.');
-        } catch (err) {
-          onFeedback(err instanceof Error ? err.message : 'Gagal mengunggah foto profil.', true);
-        } finally {
-          setUploadingPhoto(false);
-        }
-      };
-      img.onerror = () => {
-        setUploadingPhoto(false);
-        onFeedback('File gambar tidak dapat dibaca.', true);
-      };
-      img.src = rawUrl;
-    };
-    reader.onerror = () => {
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, { maxDimension: 420, maxBytes: 280000 });
+      await updateOwnPlayerAvatar(player.id, dataUrl);
+      onFeedback('Foto profil berhasil diperbarui di Kartu FUT & Kartu ID.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal mengunggah foto profil.', true);
+    } finally {
       setUploadingPhoto(false);
-      onFeedback('Gagal membaca file gambar.', true);
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    }
   };
 
   const handleResetOwnPhoto = async () => {
     if (uploadingPhoto) return;
     setUploadingPhoto(true);
     try {
-      await apiRequest<{ player: Player }>('/api/players/me/avatar', {
-        method: 'PATCH',
-        token,
-        body: { reset: true },
-      });
+      const defaultAvatar =
+        player.position === 'GK'
+          ? '/src/assets/images/player_avatar_keeper_1796372632249.jpg'
+          : '/src/assets/images/player_avatar_striker_1796372632093.jpg';
+      await updateOwnPlayerAvatar(player.id, defaultAvatar);
       onFeedback('Foto profil dikembalikan ke avatar default.');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal mereset foto profil.', true);
@@ -215,14 +179,11 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
     if (savingPosition || nextPos === player.position) return;
     setSavingPosition(true);
     try {
-      const res = await apiRequest<{ player: Player }>('/api/players/me/position', {
-        method: 'PATCH',
-        token,
-        body: { position: nextPos },
-      });
+      await updateOwnPlayerPosition(player, nextPos);
+      const nextOvr = calculateFutOvr(nextPos, player.stats);
       onFeedback(
         nextPos === 'GK'
-          ? `Posisi diubah ke GK (Kiper) · Atribut otomatis menyesuaikan Penjaga Gawang (OVR ${res.player.ovr}).`
+          ? `Posisi diubah ke GK (Kiper) · Atribut otomatis menyesuaikan Penjaga Gawang (OVR ${nextOvr}).`
           : `Posisi bermain diubah ke ${nextPos} dan disinkronkan ke semua tampilan.`
       );
     } catch (err) {

@@ -14,16 +14,24 @@ import type {
   ClubSettings,
   DrillPhase,
   Player,
+  SkillEvaluation,
   TrainingDrill,
   TrainingProgram,
 } from '../types';
-import { apiRequest } from '../lib/api';
+import {
+  convertProgramToSchedule,
+  createTrainingProgram,
+  deleteTrainingProgram,
+  generateAiProgramDraft,
+} from '../lib/firestoreStore';
 
 interface TrainingProgramStudioProps {
   programs: TrainingProgram[];
   players: Player[];
+  evaluations: SkillEvaluation[];
+  currentSemester: string;
+  actorName: string;
   clubSettings: ClubSettings;
-  token: string;
   onFeedback: (msg: string, isError?: boolean) => void;
   onScheduleCreated?: () => void;
 }
@@ -39,8 +47,10 @@ const PHASES: DrillPhase[] = [
 export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
   programs,
   players,
+  evaluations,
+  currentSemester,
+  actorName,
   clubSettings,
-  token,
   onFeedback,
   onScheduleCreated,
 }) => {
@@ -123,29 +133,17 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
     e.preventDefault();
     setGeneratingAi(true);
     try {
-      const res = await apiRequest<{
-        draft: {
-          title: string;
-          focusArea: string;
-          targetAttributes: string[];
-          level: 'Dasar' | 'Menengah' | 'Kompetitif';
-          durationMinutes: number;
-          equipment: string;
-          objective: string;
-          progressionNote: string;
-          drills: TrainingDrill[];
-        };
-      }>('/api/programs/generate-ai', {
-        method: 'POST',
-        token,
-        body: {
-          focusGoal: aiGoal,
-          level: aiLevel,
-          durationMinutes: aiDuration,
-          specialNotes: aiNotes,
-        },
+      const d = await generateAiProgramDraft({
+        teamName: clubSettings.teamName,
+        schoolName: clubSettings.schoolName,
+        focusGoal: aiGoal,
+        level: aiLevel,
+        durationMinutes: aiDuration,
+        specialNotes: aiNotes,
+        players,
+        recentPrograms: programs,
+        recentEvaluations: evaluations,
       });
-      const d = res.draft;
       setTitle(d.title);
       setFocusArea(d.focusArea);
       setTargetAttributes(d.targetAttributes);
@@ -156,7 +154,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
       setProgressionNote(d.progressionNote);
       setDrills(d.drills);
       setSource('ai');
-      setMode('manual'); // open structured editor so coach can review & save
+      setMode('manual');
       onFeedback('Program latihan profesional berhasil disusun AI! Silakan tinjau dan simpan.');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menyusun program dengan AI.', true);
@@ -169,25 +167,22 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await apiRequest<{ program: TrainingProgram }>('/api/programs', {
-        method: 'POST',
-        token,
-        body: {
-          title,
-          focusArea,
-          targetAttributes,
-          level,
-          durationMinutes,
-          equipment,
-          objective,
-          progressionNote,
-          drills,
-          source,
-        },
+      const saved = await createTrainingProgram({
+        title,
+        focusArea,
+        targetAttributes,
+        level,
+        durationMinutes,
+        equipment,
+        objective,
+        progressionNote,
+        drills,
+        createdBy: actorName,
+        source,
       });
       setMode('list');
-      setExpandedId(res.program.id);
-      onFeedback(`Program "${res.program.title}" berhasil disimpan.`);
+      setExpandedId(saved.id);
+      onFeedback(`Program "${saved.title}" berhasil disimpan.`);
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan program.', true);
     } finally {
@@ -200,17 +195,15 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
     if (!scheduleProgram) return;
     setConverting(true);
     try {
-      await apiRequest(`/api/programs/${scheduleProgram.id}/to-schedule`, {
-        method: 'POST',
-        token,
-        body: {
-          date: schDate,
-          startTime: schStart,
-          endTime: schEnd,
-          location: schLocation,
-          activityType: schType,
-          repeatWeeks,
-        },
+      await convertProgramToSchedule(scheduleProgram, {
+        date: schDate,
+        startTime: schStart,
+        endTime: schEnd,
+        location: schLocation,
+        activityType: schType,
+        coachName: actorName,
+        semester: currentSemester,
+        repeatWeeks,
       });
       setScheduleProgram(null);
       onFeedback(
@@ -706,7 +699,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        await apiRequest(`/api/programs/${prg.id}`, { method: 'DELETE', token });
+                        await deleteTrainingProgram(prg.id);
                         onFeedback('Program latihan dihapus.');
                       }}
                       className="p-2.5 rounded-xl border border-slate-200 hover:bg-rose-50 text-rose-600"

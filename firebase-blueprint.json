@@ -1,0 +1,405 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Verified administrator record for RBAC.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "AdminPasscode": {
+      "title": "AdminPasscode",
+      "description": "Salted PBKDF2-SHA256 passcode hash for Google-authenticated Admin secondary verification.",
+      "type": "object",
+      "properties": {
+        "salt": { "type": "string", "maxLength": 64 },
+        "hashHex": { "type": "string", "maxLength": 128 },
+        "updatedByEmail": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["salt", "hashHex", "updatedByEmail", "updatedAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user session binding for players (NISN) and coaches (access code).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["player", "coach"] },
+        "playerId": { "type": "string", "maxLength": 128 },
+        "nisn": { "type": "string", "maxLength": 30 },
+        "coachId": { "type": "string", "maxLength": 128 },
+        "coachSpecialty": { "type": "string", "enum": ["all", "gk"] },
+        "claimCode": { "type": "string", "maxLength": 64 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "displayName", "createdAt", "updatedAt"]
+    },
+    "ClubSettings": {
+      "title": "ClubSettings",
+      "description": "School and futsal club branding and active semester.",
+      "type": "object",
+      "properties": {
+        "schoolName": { "type": "string", "maxLength": 120 },
+        "teamName": { "type": "string", "maxLength": 80 },
+        "tagline": { "type": "string", "maxLength": 80 },
+        "schoolAddress": { "type": "string", "maxLength": 200 },
+        "advisorName": { "type": "string", "maxLength": 100 },
+        "headCoachTitle": { "type": "string", "maxLength": 100 },
+        "logoUrl": { "type": "string", "maxLength": 300000 },
+        "heroImageUrl": { "type": "string", "maxLength": 450000 },
+        "instagram": { "type": "string", "maxLength": 160 },
+        "tiktok": { "type": "string", "maxLength": 160 },
+        "youtube": { "type": "string", "maxLength": 160 },
+        "whatsapp": { "type": "string", "maxLength": 160 },
+        "currentSemester": { "type": "string", "maxLength": 40 },
+        "accentTheme": { "type": "string", "enum": ["emerald", "gold", "crimson"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolName", "teamName", "tagline", "currentSemester", "accentTheme"]
+    },
+    "Player": {
+      "title": "Player",
+      "description": "Futsal squad player profile and FUT statistics.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nisn": { "type": "string", "maxLength": 30, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "className": { "type": "string", "maxLength": 40 },
+        "position": { "type": "string", "enum": ["GK", "ANC", "FLK", "PIV"] },
+        "jerseyNumber": { "type": "number" },
+        "avatarUrl": { "type": "string", "maxLength": 350000 },
+        "status": { "type": "string", "enum": ["aktif", "cedera", "nonaktif"] },
+        "ovr": { "type": "number" },
+        "stats": { "type": "object" },
+        "goals": { "type": "number" },
+        "assists": { "type": "number" },
+        "matchesPlayed": { "type": "number" },
+        "cleanSheets": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nisn", "name", "className", "position", "jerseyNumber", "avatarUrl", "status", "ovr", "stats", "goals", "assists", "matchesPlayed", "cleanSheets", "createdAt", "updatedAt"]
+    },
+    "PlayerLookup": {
+      "title": "PlayerLookup",
+      "description": "NISN verification mapping for student self-linking.",
+      "type": "object",
+      "properties": {
+        "playerId": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["playerId", "active", "updatedAt"]
+    },
+    "Coach": {
+      "title": "Coach",
+      "description": "Public-safe coach biodata, role specialty, and display order.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 100 },
+        "specialty": { "type": "string", "enum": ["all", "gk"] },
+        "avatarUrl": { "type": "string", "maxLength": 350000 },
+        "bio": { "type": "string", "maxLength": 1500 },
+        "license": { "type": "string", "maxLength": 200 },
+        "playingHistory": { "type": "array" },
+        "coachingHistory": { "type": "array" },
+        "displayOrder": { "type": "number" },
+        "active": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "title", "specialty", "avatarUrl", "bio", "license", "playingHistory", "coachingHistory", "displayOrder", "active", "isPublic", "createdAt", "updatedAt"]
+    },
+    "CoachActivityPhoto": {
+      "title": "CoachActivityPhoto",
+      "description": "Activity documentation photo belonging to a coach.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "imageUrl": { "type": "string", "maxLength": 350000 },
+        "caption": { "type": "string", "maxLength": 220 },
+        "date": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "imageUrl", "caption", "date", "createdAt"]
+    },
+    "CoachClaim": {
+      "title": "CoachClaim",
+      "description": "Access code verification record for coach role linking.",
+      "type": "object",
+      "properties": {
+        "coachId": { "type": "string", "maxLength": 128 },
+        "coachSpecialty": { "type": "string", "enum": ["all", "gk"] },
+        "codeHint": { "type": "string", "maxLength": 32 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["coachId", "coachSpecialty", "codeHint", "active", "updatedAt"]
+    },
+    "CoachSecret": {
+      "title": "CoachSecret",
+      "description": "Admin-only coach access code metadata.",
+      "type": "object",
+      "properties": {
+        "coachId": { "type": "string", "maxLength": 128 },
+        "claimCode": { "type": "string", "maxLength": 64 },
+        "codeHint": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["coachId", "claimCode", "codeHint", "updatedAt"]
+    },
+    "GalleryItem": {
+      "title": "GalleryItem",
+      "description": "Team activity photo in the futsal gallery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 120 },
+        "caption": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "enum": ["latihan", "pertandingan", "prestasi", "kebersamaan"] },
+        "eventDate": { "type": "string", "maxLength": 30 },
+        "imageUrl": { "type": "string", "maxLength": 350000 },
+        "uploadedBy": { "type": "string", "maxLength": 100 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "caption", "category", "eventDate", "imageUrl", "uploadedBy", "isPublic", "createdAt"]
+    },
+    "TrainingSchedule": {
+      "title": "TrainingSchedule",
+      "description": "Training or match schedule with live QR session state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "activityType": { "type": "string", "enum": ["latihan_rutin", "sparring", "tes_berkala", "latihan_fisik"] },
+        "date": { "type": "string", "maxLength": 30 },
+        "startTime": { "type": "string", "maxLength": 20 },
+        "endTime": { "type": "string", "maxLength": 20 },
+        "location": { "type": "string", "maxLength": 160 },
+        "coachName": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["terjadwal", "berlangsung", "diubah", "dibatalkan", "selesai"] },
+        "semester": { "type": "string", "maxLength": 40 },
+        "programId": { "type": "string", "maxLength": 128 },
+        "activeSessionToken": { "type": "string", "maxLength": 128 },
+        "sessionActivatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "activityType", "date", "startTime", "endTime", "location", "coachName", "notes", "status", "semester", "createdAt", "updatedAt"]
+    },
+    "TrainingProgram": {
+      "title": "TrainingProgram",
+      "description": "Structured futsal training program with drill phases.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "focusArea": { "type": "string", "maxLength": 200 },
+        "targetAttributes": { "type": "array" },
+        "level": { "type": "string", "enum": ["Dasar", "Menengah", "Kompetitif"] },
+        "durationMinutes": { "type": "number" },
+        "equipment": { "type": "string", "maxLength": 400 },
+        "objective": { "type": "string", "maxLength": 600 },
+        "progressionNote": { "type": "string", "maxLength": 600 },
+        "drills": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 100 },
+        "source": { "type": "string", "enum": ["manual", "ai"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "focusArea", "targetAttributes", "level", "durationMinutes", "equipment", "objective", "progressionNote", "drills", "createdBy", "source", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Attendance entry for a player on a schedule.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scheduleId": { "type": "string", "maxLength": 128 },
+        "playerId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["hadir", "izin", "sakit", "alpa"] },
+        "method": { "type": "string", "enum": ["barcode_siswa", "barcode_pelatih", "manual"] },
+        "sessionToken": { "type": "string", "maxLength": 128 },
+        "recordedBy": { "type": "string", "maxLength": 100 },
+        "recordedAt": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 250 }
+      },
+      "required": ["id", "scheduleId", "playerId", "status", "method", "recordedBy", "recordedAt", "notes"]
+    },
+    "SkillEvaluation": {
+      "title": "SkillEvaluation",
+      "description": "FUT evaluation snapshot and match contribution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "playerId": { "type": "string", "maxLength": 128 },
+        "evaluatorName": { "type": "string", "maxLength": 100 },
+        "evaluatorRole": { "type": "string", "enum": ["coach", "admin"] },
+        "context": { "type": "string", "enum": ["latihan", "pertandingan", "tes_berkala"] },
+        "matchTitle": { "type": "string", "maxLength": 160 },
+        "previousOvr": { "type": "number" },
+        "newOvr": { "type": "number" },
+        "stats": { "type": "object" },
+        "goalsAdded": { "type": "number" },
+        "assistsAdded": { "type": "number" },
+        "cleanSheetsAdded": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "playerId", "evaluatorName", "evaluatorRole", "context", "matchTitle", "previousOvr", "newOvr", "stats", "goalsAdded", "assistsAdded", "cleanSheetsAdded", "notes", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Squad announcement posted by coach or admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "content": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["penting", "jadwal", "pertandingan", "umum"] },
+        "pinned": { "type": "boolean" },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "authorRole": { "type": "string", "enum": ["coach", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "content", "category", "pinned", "authorName", "authorRole", "createdAt"]
+    },
+    "SemesterReport": {
+      "title": "SemesterReport",
+      "description": "Semester extracurricular assessment report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semester": { "type": "string", "maxLength": 40 },
+        "playerId": { "type": "string", "maxLength": 128 },
+        "attendancePct": { "type": "number" },
+        "totalSessions": { "type": "number" },
+        "presentCount": { "type": "number" },
+        "ovrScore": { "type": "number" },
+        "predicate": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "coachName": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["draft", "final"] },
+        "publishedAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "semester", "playerId", "attendancePct", "totalSessions", "presentCount", "ovrScore", "predicate", "description", "coachName", "status", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app notification targeted by role or player.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetRole": { "type": "string", "enum": ["all", "player", "coach", "admin"] },
+        "targetPlayerId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["jadwal", "absensi", "fut_update", "pengumuman", "raport"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 600 },
+        "readBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetRole", "type", "title", "message", "readBy", "createdAt"]
+    },
+    "AppMeta": {
+      "title": "AppMeta",
+      "description": "Application metadata sentinel (e.g., initial seed marker).",
+      "type": "object",
+      "properties": {
+        "seeded": { "type": "boolean" },
+        "seededAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seeded", "seededAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin accounts managed by bootstrapped admin."
+    },
+    "/adminConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AdminPasscode" },
+      "description": "Admin secondary passcode hash configuration (passcode doc)."
+    },
+    "/userAccounts/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Session role bindings for players (NISN) and coaches (access code)."
+    },
+    "/clubSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/ClubSettings" },
+      "description": "School and team settings document (main)."
+    },
+    "/players/{playerId}": {
+      "schema": { "$ref": "#/entities/Player" },
+      "description": "Registered futsal players and FUT attributes."
+    },
+    "/playerLookups/{nisn}": {
+      "schema": { "$ref": "#/entities/PlayerLookup" },
+      "description": "NISN lookup table for verified student self-registration."
+    },
+    "/coaches/{coachId}": {
+      "schema": { "$ref": "#/entities/Coach" },
+      "description": "Public-safe coach profiles and display order."
+    },
+    "/coaches/{coachId}/activityPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/CoachActivityPhoto" },
+      "description": "Coach activity documentation photos."
+    },
+    "/coachClaims/{claimCode}": {
+      "schema": { "$ref": "#/entities/CoachClaim" },
+      "description": "Coach access code claim verification docs."
+    },
+    "/coachSecrets/{coachId}": {
+      "schema": { "$ref": "#/entities/CoachSecret" },
+      "description": "Admin-only coach access code hints."
+    },
+    "/gallery/{itemId}": {
+      "schema": { "$ref": "#/entities/GalleryItem" },
+      "description": "Public and team gallery photos."
+    },
+    "/schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/TrainingSchedule" },
+      "description": "Training and match schedules."
+    },
+    "/trainingPrograms/{programId}": {
+      "schema": { "$ref": "#/entities/TrainingProgram" },
+      "description": "Structured futsal training programs."
+    },
+    "/attendance/{attId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Player session attendance records."
+    },
+    "/evaluations/{evalId}": {
+      "schema": { "$ref": "#/entities/SkillEvaluation" },
+      "description": "FUT evaluation history logs."
+    },
+    "/announcements/{annId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Team announcements."
+    },
+    "/semesterReports/{reportId}": {
+      "schema": { "$ref": "#/entities/SemesterReport" },
+      "description": "Semester extracurricular grade reports."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Targeted user notifications."
+    },
+    "/appMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/AppMeta" },
+      "description": "Seed sentinel document."
+    }
+  }
+}
