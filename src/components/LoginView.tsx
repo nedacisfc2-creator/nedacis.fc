@@ -325,7 +325,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="mt-6 pt-5 border-t border-white/15 flex flex-wrap items-center justify-between gap-4 text-sm">
             <div className="flex items-center gap-6">
               <div>
-                <div className="font-mono font-bold text-2xl text-white tabular-nums">{showcase.gallery.length}</div>
+                <div className="font-mono font-bold text-2xl text-white tabular-nums">
+                  {typeof activeSettings.playerCount === 'number' ? activeSettings.playerCount : '—'}
+                </div>
+                <div className="text-xs text-slate-300">Pemain Terdaftar</div>
+              </div>
+              <div>
+                <div className="font-mono font-bold text-2xl text-emerald-300 tabular-nums">{showcase.gallery.length}</div>
                 <div className="text-xs text-slate-300">Foto Galeri</div>
               </div>
               <div>

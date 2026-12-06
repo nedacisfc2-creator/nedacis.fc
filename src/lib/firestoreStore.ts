@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
@@ -145,6 +146,7 @@ function docToClubSettings(raw: Record<string, unknown> | undefined): ClubSettin
     whatsapp: String(raw.whatsapp ?? DEFAULT_CLUB_SETTINGS.whatsapp),
     currentSemester: String(raw.currentSemester || DEFAULT_SEMESTER),
     accentTheme: theme,
+    playerCount: typeof raw.playerCount === 'number' ? raw.playerCount : undefined,
   };
 }
 
@@ -759,10 +761,25 @@ export async function fetchPublicShowcase(): Promise<PublicShowcaseData> {
   return { clubSettings, gallery, coaches };
 }
 
+export async function syncPublicPlayerCount(): Promise<number> {
+  const countSnap = await getCountFromServer(collection(db, 'players'));
+  const count = Math.max(0, Math.min(5000, countSnap.data().count));
+  await setDoc(
+    doc(db, 'clubSettings', 'main'),
+    { playerCount: count, updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  return count;
+}
+
 // ---------- INITIAL SEEDING (ADMIN ONLY, GUARDED BY appMeta/seed) ----------
 export async function seedFirestoreIfNeeded(): Promise<void> {
   const seedSnap = await getDoc(doc(db, 'appMeta', 'seed'));
   if (seedSnap.exists() && seedSnap.data()?.seeded === true) {
+    const settingsSnap = await getDoc(doc(db, 'clubSettings', 'main')).catch(() => null);
+    if (settingsSnap?.exists() && typeof settingsSnap.data()?.playerCount !== 'number') {
+      await syncPublicPlayerCount().catch(() => {});
+    }
     return;
   }
 
@@ -773,14 +790,18 @@ export async function seedFirestoreIfNeeded(): Promise<void> {
   ]);
   if (existingSettings.exists() && !existingPlayers.empty) {
     await setDoc(doc(db, 'appMeta', 'seed'), { seeded: true, seededAt: serverTimestamp() });
+    if (typeof existingSettings.data()?.playerCount !== 'number') {
+      await syncPublicPlayerCount().catch(() => {});
+    }
     return;
   }
 
   const batch = writeBatch(db);
 
-  // 1. Club settings
+  // 1. Club settings (playerCount synced right below after initialPlayers defined)
   batch.set(doc(db, 'clubSettings', 'main'), {
     ...DEFAULT_CLUB_SETTINGS,
+    playerCount: 16,
     updatedAt: serverTimestamp(),
   });
 
@@ -1788,12 +1809,17 @@ export async function updateClubSettings(next: ClubSettings): Promise<ClubSettin
     whatsapp: (next.whatsapp || '').trim().slice(0, 160),
     currentSemester: next.currentSemester.trim().slice(0, 40) || DEFAULT_SEMESTER,
     accentTheme: next.accentTheme === 'gold' || next.accentTheme === 'crimson' ? next.accentTheme : 'emerald',
+    ...(typeof next.playerCount === 'number' ? { playerCount: next.playerCount } : {}),
   };
 
-  await setDoc(doc(db, 'clubSettings', 'main'), {
-    ...clean,
-    updatedAt: serverTimestamp(),
-  });
+  await setDoc(
+    doc(db, 'clubSettings', 'main'),
+    {
+      ...clean,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
   return clean;
 }
 
@@ -1863,6 +1889,7 @@ export async function createPlayer(input: {
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
+  await syncPublicPlayerCount().catch(() => {});
 
   return {
     id,
@@ -1991,6 +2018,7 @@ export async function deletePlayer(player: Player): Promise<void> {
     batch.delete(doc(db, 'playerLookups', player.nisn));
   }
   await batch.commit();
+  await syncPublicPlayerCount().catch(() => {});
 }
 
 export async function importPlayersBatch(
@@ -2107,6 +2135,7 @@ export async function importPlayersBatch(
 
   if (ops > 0) {
     await batch.commit();
+    await syncPublicPlayerCount().catch(() => {});
   }
   return { inserted, updated, errors };
 }
@@ -3431,6 +3460,8 @@ export async function restoreFirestoreBackup(payload: Record<string, unknown>): 
   if (pendingOps > 0) {
     await currentBatch.commit();
   }
+
+  await syncPublicPlayerCount().catch(() => {});
 
   return {
     counts: {

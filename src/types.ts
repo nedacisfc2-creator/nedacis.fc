@@ -27,6 +27,7 @@ export interface ClubSettings {
   whatsapp: string;
   currentSemester: string;
   accentTheme: 'emerald' | 'gold' | 'crimson';
+  playerCount?: number;
 }
 
 export interface Player {

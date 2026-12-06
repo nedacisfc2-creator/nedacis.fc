@@ -222,7 +222,9 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
                 <h1 className="font-display font-extrabold text-xl sm:text-2xl tracking-tight truncate">
                   {clubSettings.teamName}
                 </h1>
-                <p className="text-xs sm:text-sm text-slate-200 truncate">{clubSettings.schoolName}</p>
+                <p className="text-xs sm:text-sm text-slate-200 truncate">
+                  {clubSettings.schoolName} · {allPlayers.length} Pemain Terdaftar
+                </p>
               </div>
             </div>
 

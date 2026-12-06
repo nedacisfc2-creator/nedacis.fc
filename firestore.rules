@@ -119,7 +119,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'schoolName', 'teamName', 'tagline', 'schoolAddress', 'advisorName',
           'headCoachTitle', 'logoUrl', 'heroImageUrl', 'instagram', 'tiktok',
-          'youtube', 'whatsapp', 'currentSemester', 'accentTheme', 'updatedAt'
+          'youtube', 'whatsapp', 'currentSemester', 'accentTheme', 'playerCount', 'updatedAt'
         ])
         && data.schoolName is string && data.schoolName.size() <= 120
         && data.teamName is string && data.teamName.size() <= 80
@@ -135,6 +135,7 @@ service cloud.firestore {
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 160))
         && data.currentSemester is string && data.currentSemester.size() <= 40
         && data.accentTheme in ['emerald', 'gold', 'crimson']
+        && (!('playerCount' in data) || (data.playerCount is number && data.playerCount >= 0 && data.playerCount <= 5000))
         && data.updatedAt is timestamp;
     }
 

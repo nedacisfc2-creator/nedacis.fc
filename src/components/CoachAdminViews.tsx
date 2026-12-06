@@ -1118,22 +1118,39 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           </div>
         )}
 
-        {/* 4-Column KPI Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* 5-Column KPI Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+            <div className="text-xs font-medium text-slate-500">Pemain Terdaftar</div>
+            <div className="font-mono font-bold text-2xl sm:text-3xl text-slate-900 tabular-nums mt-1">
+              {visiblePlayers.length}
+            </div>
+            <div className="text-xs text-slate-400 mt-1">
+              {role === 'admin'
+                ? `${visiblePlayers.filter((p) => p.gender !== 'Putri').length} Putra · ${visiblePlayers.filter((p) => p.gender === 'Putri').length} Putri`
+                : isGkCoach
+                  ? 'Total kiper (GK) terdaftar'
+                  : isPutriCoach
+                    ? 'Total kategori Putri'
+                    : 'Total kategori Putra'}
+            </div>
+          </div>
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
             <div className="text-xs font-medium text-slate-500">
               {isGkCoach
-                ? 'Penjaga Gawang (GK)'
+                ? 'Kiper (GK) Aktif'
                 : isPutriCoach
-                  ? 'Pemain Tim Putri'
+                  ? 'Tim Putri Aktif'
                   : isPutraCoach
-                    ? 'Pemain Tim Putra'
+                    ? 'Tim Putra Aktif'
                     : 'Pemain Aktif'}
             </div>
             <div className="font-mono font-bold text-2xl sm:text-3xl text-slate-900 tabular-nums mt-1">
               {visiblePlayers.filter((p) => p.status === 'aktif').length}
             </div>
-            <div className="text-xs text-slate-400 mt-1">Total {visiblePlayers.length} terdaftar</div>
+            <div className="text-xs text-slate-400 mt-1">
+              {visiblePlayers.filter((p) => p.status !== 'aktif').length} nonaktif
+            </div>
           </div>
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
             <div className="text-xs font-medium text-slate-500">Rata-rata OVR Skuad</div>
@@ -1149,7 +1166,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             </div>
             <div className="text-xs text-slate-400 mt-1">{completedSchedules.length} sesi terlaksana</div>
           </div>
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+          <div className="col-span-2 sm:col-span-1 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
             <div className="text-xs font-medium text-slate-500">Jadwal Terbuka</div>
             <div className="font-mono font-bold text-2xl sm:text-3xl text-slate-900 tabular-nums mt-1">
               {schedules.filter((s) => s.status === 'terjadwal' || s.status === 'berlangsung').length}
@@ -1173,7 +1190,9 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                         ? `Skuad Putra · ${clubSettings.teamName}`
                         : `Skuad ${clubSettings.teamName}`}
                 </h2>
-                <p className="text-xs text-slate-500">Pilih pemain untuk analisis performa</p>
+                <p className="text-xs text-slate-500">
+                  {visiblePlayers.length} pemain terdaftar · pilih untuk analisis
+                </p>
               </div>
               <button
                 type="button"

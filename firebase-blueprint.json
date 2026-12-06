@@ -59,6 +59,7 @@
         "whatsapp": { "type": "string", "maxLength": 160 },
         "currentSemester": { "type": "string", "maxLength": 40 },
         "accentTheme": { "type": "string", "enum": ["emerald", "gold", "crimson"] },
+        "playerCount": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["schoolName", "teamName", "tagline", "currentSemester", "accentTheme"]
