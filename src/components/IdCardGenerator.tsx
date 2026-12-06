@@ -573,7 +573,7 @@ export const IdCardGenerator: React.FC<IdCardGeneratorProps> = ({
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-xl overflow-hidden border border-white/20 bg-slate-900 shrink-0">
                   <img
-                    src={clubSettings.logoUrl}
+                    src={clubSettings.logoUrl || '/src/assets/images/futsal_club_crest_1796372630246.jpg'}
                     alt="Logo Tim"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
@@ -663,7 +663,7 @@ export const IdCardGenerator: React.FC<IdCardGeneratorProps> = ({
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-11 h-11 rounded-xl overflow-hidden border border-white/20 bg-slate-900 shrink-0">
                     <img
-                      src={clubSettings.logoUrl}
+                      src={clubSettings.logoUrl || '/src/assets/images/futsal_club_crest_1796372630246.jpg'}
                       alt="Logo Tim"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"

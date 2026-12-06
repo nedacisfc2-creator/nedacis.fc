@@ -117,7 +117,7 @@ export const ClubFooter: React.FC<ClubFooterProps> = ({ clubSettings, compact = 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3 min-w-0">
           <img
-            src={clubSettings.logoUrl}
+            src={clubSettings.logoUrl || '/src/assets/images/futsal_club_crest_1796372630246.jpg'}
             alt={`Logo ${clubSettings.teamName}`}
             referrerPolicy="no-referrer"
             className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0"

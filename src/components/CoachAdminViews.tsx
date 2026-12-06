@@ -1008,7 +1008,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           <div className="relative z-10 h-full p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-4 min-w-0">
               <img
-                src={clubSettings.logoUrl}
+                src={clubSettings.logoUrl || '/src/assets/images/futsal_club_crest_1796372630246.jpg'}
                 alt={`Logo ${clubSettings.teamName}`}
                 referrerPolicy="no-referrer"
                 className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border border-amber-400/50 bg-slate-900 shrink-0 shadow-md"
@@ -2117,7 +2117,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center gap-4">
                 <div className="w-24 h-24 rounded-2xl overflow-hidden border-2 border-slate-300 bg-slate-900 shrink-0 shadow-sm">
                   <img
-                    src={settingsForm.logoUrl}
+                    src={settingsForm.logoUrl || '/src/assets/images/futsal_club_crest_1796372630246.jpg'}
                     alt="Preview Logo Tim"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
@@ -2701,12 +2701,23 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums">{p.nisn}</td>
                     <td className="px-4 py-3 font-semibold text-slate-900">
                       <div className="flex items-center gap-2.5">
-                        <img
-                          src={p.avatarUrl}
-                          alt={p.name}
-                          referrerPolicy="no-referrer"
-                          className="w-9 h-9 rounded-lg object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
-                        />
+                        {p.avatarUrl ? (
+                          <img
+                            src={p.avatarUrl}
+                            alt={p.name}
+                            referrerPolicy="no-referrer"
+                            className="w-9 h-9 rounded-lg object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-lg border border-slate-200 bg-slate-900 text-amber-300 font-display font-bold text-xs flex items-center justify-center shrink-0">
+                            {p.name
+                              .split(' ')
+                              .slice(0, 2)
+                              .map((n) => n[0])
+                              .join('')
+                              .toUpperCase()}
+                          </div>
+                        )}
                         <div>
                           {p.name} <span className="text-xs font-mono text-slate-400">#{p.jerseyNumber}</span>
                         </div>
@@ -3087,12 +3098,14 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
                     {coachBioForm.activityPhotos.map((ph) => (
                       <div key={ph.id} className="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
-                        <img
-                          src={ph.imageUrl}
-                          alt={ph.caption}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-24 object-cover"
-                        />
+                        {ph.imageUrl ? (
+                          <img
+                            src={ph.imageUrl}
+                            alt={ph.caption}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-24 object-cover"
+                          />
+                        ) : null}
                         <button
                           type="button"
                           onClick={() =>
@@ -3152,7 +3165,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                       </div>
                     </div>
                     <img
-                      src={c.avatarUrl}
+                      src={c.avatarUrl || '/src/assets/images/coach_avatar_default_1796372632400.jpg'}
                       alt={c.name}
                       referrerPolicy="no-referrer"
                       className="w-11 h-11 rounded-xl object-cover object-top border border-slate-200 shrink-0"
@@ -3368,13 +3381,17 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {gallery.map((item) => (
                   <div key={item.id} className="rounded-2xl border border-slate-200 overflow-hidden bg-white flex flex-col">
-                    <div className="aspect-[16/10] bg-slate-900 relative">
-                      <img
-                        src={item.imageUrl}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
+                    <div className="aspect-[16/10] bg-slate-900 relative flex items-center justify-center">
+                      {item.imageUrl ? (
+                        <img
+                          src={item.imageUrl}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon className="w-7 h-7 text-slate-600" />
+                      )}
                       <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-[10px] font-bold uppercase text-amber-300">
                         {item.category}
                       </span>

@@ -211,7 +211,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
           <div className="relative z-10 h-full p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-4 min-w-0">
               <img
-                src={clubSettings.logoUrl}
+                src={clubSettings.logoUrl || '/src/assets/images/futsal_club_crest_1796372630246.jpg'}
                 alt={`Logo ${clubSettings.teamName}`}
                 referrerPolicy="no-referrer"
                 className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border border-amber-400/50 bg-slate-900 shrink-0 shadow-md"
@@ -642,12 +642,23 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
       <div className="space-y-4">
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <img
-              src={player.avatarUrl}
-              alt={player.name}
-              referrerPolicy="no-referrer"
-              className="w-12 h-12 rounded-xl object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
-            />
+            {player.avatarUrl ? (
+              <img
+                src={player.avatarUrl}
+                alt={player.name}
+                referrerPolicy="no-referrer"
+                className="w-12 h-12 rounded-xl object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-xl border border-slate-200 bg-slate-900 text-amber-300 font-display font-bold text-sm flex items-center justify-center shrink-0">
+                {player.name
+                  .split(' ')
+                  .slice(0, 2)
+                  .map((n) => n[0])
+                  .join('')
+                  .toUpperCase()}
+              </div>
+            )}
             <div>
               <div className="font-display font-bold text-sm text-slate-900">Foto Profil Kartu ID & Kartu FUT</div>
               <div className="text-xs text-slate-500">

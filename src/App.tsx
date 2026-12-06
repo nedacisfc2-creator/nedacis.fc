@@ -279,7 +279,7 @@ function AppShell() {
         <div className="p-5 border-b border-slate-800 flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl overflow-hidden border border-amber-400/40 bg-slate-800 shrink-0">
             <img
-              src={clubSettings.logoUrl}
+              src={clubSettings.logoUrl || '/src/assets/images/futsal_club_crest_1796372630246.jpg'}
               alt={`Logo ${clubSettings.teamName}`}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
@@ -358,7 +358,7 @@ function AppShell() {
         <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src={clubSettings.logoUrl}
+              src={clubSettings.logoUrl || '/src/assets/images/futsal_club_crest_1796372630246.jpg'}
               alt="Logo"
               referrerPolicy="no-referrer"
               className="w-8 h-8 rounded-lg object-cover lg:hidden shrink-0"

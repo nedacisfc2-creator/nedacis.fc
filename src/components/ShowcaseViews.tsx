@@ -116,13 +116,17 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
               onClick={() => setLightbox(item)}
               className="group bg-white border border-slate-200 rounded-2xl overflow-hidden text-left shadow-xs hover:shadow-md transition-all flex flex-col"
             >
-              <div className="relative aspect-[16/10] w-full bg-slate-900 overflow-hidden">
-                <img
-                  src={item.imageUrl}
-                  alt={item.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
+              <div className="relative aspect-[16/10] w-full bg-slate-900 overflow-hidden flex items-center justify-center">
+                {item.imageUrl ? (
+                  <img
+                    src={item.imageUrl}
+                    alt={item.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                ) : (
+                  <ImageIcon className="w-8 h-8 text-slate-600" />
+                )}
                 <span className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-slate-950/75 backdrop-blur-xs text-[11px] font-semibold text-amber-300">
                   {CATEGORY_LABEL[item.category]}
                 </span>
@@ -158,12 +162,14 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="relative bg-slate-950 max-h-[65vh] flex items-center justify-center overflow-hidden">
-              <img
-                src={lightbox.imageUrl}
-                alt={lightbox.title}
-                referrerPolicy="no-referrer"
-                className="max-h-[65vh] w-auto object-contain"
-              />
+              {lightbox.imageUrl ? (
+                <img
+                  src={lightbox.imageUrl}
+                  alt={lightbox.title}
+                  referrerPolicy="no-referrer"
+                  className="max-h-[65vh] w-auto object-contain"
+                />
+              ) : null}
               <button
                 type="button"
                 onClick={() => setLightbox(null)}
@@ -543,12 +549,14 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
                 {selfForm.activityPhotos.map((ph) => (
                   <div key={ph.id} className="relative rounded-xl overflow-hidden border border-slate-200 bg-white">
-                    <img
-                      src={ph.imageUrl}
-                      alt={ph.caption}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-24 object-cover"
-                    />
+                    {ph.imageUrl ? (
+                      <img
+                        src={ph.imageUrl}
+                        alt={ph.caption}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-24 object-cover"
+                      />
+                    ) : null}
                     <button
                       type="button"
                       onClick={() =>
@@ -609,7 +617,7 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
                       {idx + 1}
                     </span>
                     <img
-                      src={c.avatarUrl}
+                      src={c.avatarUrl || '/src/assets/images/coach_avatar_default_1796372632400.jpg'}
                       alt={c.name}
                       referrerPolicy="no-referrer"
                       className="w-9 h-9 rounded-xl object-cover object-top border border-white/20 shrink-0"
@@ -633,7 +641,7 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
               <div className="lg:col-span-4 bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-xs">
                 <div className="relative h-64 bg-slate-900">
                   <img
-                    src={selectedCoach.avatarUrl}
+                    src={selectedCoach.avatarUrl || '/src/assets/images/coach_avatar_default_1796372632400.jpg'}
                     alt={selectedCoach.name}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover object-top"
@@ -751,13 +759,17 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
                           onClick={() => setPhotoPreview(ph)}
                           className="group rounded-xl overflow-hidden border border-slate-200 bg-slate-50 text-left hover:shadow-sm transition-all"
                         >
-                          <div className="aspect-[16/10] bg-slate-900 overflow-hidden">
-                            <img
-                              src={ph.imageUrl}
-                              alt={ph.caption || selectedCoach.name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
+                          <div className="aspect-[16/10] bg-slate-900 overflow-hidden flex items-center justify-center">
+                            {ph.imageUrl ? (
+                              <img
+                                src={ph.imageUrl}
+                                alt={ph.caption || selectedCoach.name}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            ) : (
+                              <Camera className="w-6 h-6 text-slate-600" />
+                            )}
                           </div>
                           <div className="p-2.5">
                             <div className="text-xs font-semibold text-slate-800 line-clamp-1">
@@ -789,12 +801,14 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="relative bg-slate-950 max-h-[65vh] flex items-center justify-center">
-              <img
-                src={photoPreview.imageUrl}
-                alt={photoPreview.caption}
-                referrerPolicy="no-referrer"
-                className="max-h-[65vh] w-auto object-contain"
-              />
+              {photoPreview.imageUrl ? (
+                <img
+                  src={photoPreview.imageUrl}
+                  alt={photoPreview.caption}
+                  referrerPolicy="no-referrer"
+                  className="max-h-[65vh] w-auto object-contain"
+                />
+              ) : null}
               <button
                 type="button"
                 onClick={() => setPhotoPreview(null)}
