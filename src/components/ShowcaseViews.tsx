@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Award,
   Briefcase,
@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { sortCoaches } from '../lib/coachOrder';
 import type { ClubSettings, Coach, CoachActivityPhoto, GalleryCategory, GalleryItem } from '../types';
 
 const CATEGORY_LABEL: Record<GalleryCategory, string> = {
@@ -209,7 +210,8 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
   token,
   onFeedback,
 }) => {
-  const [selectedCoachId, setSelectedCoachId] = useState<string>(currentCoachId || coaches[0]?.id || '');
+  const sortedCoaches = useMemo(() => sortCoaches(coaches), [coaches]);
+  const [selectedCoachId, setSelectedCoachId] = useState<string>(currentCoachId || sortedCoaches[0]?.id || '');
   const [photoPreview, setPhotoPreview] = useState<{ imageUrl: string; caption: string; date: string } | null>(null);
   const [editingSelf, setEditingSelf] = useState(false);
   const [savingSelf, setSavingSelf] = useState(false);
@@ -235,8 +237,8 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
   const [actCaption, setActCaption] = useState('');
   const [actDate, setActDate] = useState('2026-12-01');
 
-  const myCoach = currentCoachId ? coaches.find((c) => c.id === currentCoachId) : undefined;
-  const selectedCoach = coaches.find((c) => c.id === selectedCoachId) || myCoach || coaches[0];
+  const myCoach = currentCoachId ? sortedCoaches.find((c) => c.id === currentCoachId) : undefined;
+  const selectedCoach = sortedCoaches.find((c) => c.id === selectedCoachId) || myCoach || sortedCoaches[0];
 
   const resizeSelfImage = (file: File, maxDim: number, quality: number, onReady: (dataUrl: string) => void) => {
     if (!file.type.startsWith('image/')) {
@@ -595,7 +597,7 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
         </form>
       )}
 
-      {coaches.length === 0 ? (
+      {sortedCoaches.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-8 sm:p-10 text-center space-y-3">
           <UserCheck className="w-10 h-10 text-slate-400 mx-auto" />
           <div className="font-display font-bold text-lg text-slate-900">
@@ -608,9 +610,9 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
       ) : (
         <>
           {/* Coach Switcher Strip */}
-          {coaches.length > 1 && (
+          {sortedCoaches.length > 1 && (
             <div className="flex flex-wrap gap-2.5">
-              {coaches.map((c) => {
+              {sortedCoaches.map((c, idx) => {
                 const isSelected = selectedCoach?.id === c.id;
                 return (
                   <button
@@ -623,6 +625,13 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
                         : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
+                    <span
+                      className={`w-6 h-6 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 ${
+                        isSelected ? 'bg-amber-400 text-slate-950' : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {idx + 1}
+                    </span>
                     <img
                       src={c.avatarUrl}
                       alt={c.name}
@@ -632,7 +641,7 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
                     <div>
                       <div className="font-semibold text-sm leading-tight">{c.name}</div>
                       <div className={`text-[11px] mt-0.5 ${isSelected ? 'text-amber-300' : 'text-slate-500'}`}>
-                        {c.specialty === 'gk' ? 'Pelatih Penjaga Gawang (GK)' : c.title}
+                        {c.title || (c.specialty === 'gk' ? 'Pelatih Penjaga Gawang (GK)' : 'Pelatih Tim')}
                       </div>
                     </div>
                   </button>

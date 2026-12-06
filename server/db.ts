@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -22,16 +23,44 @@ import type {
   TrainingSchedule,
 } from '../src/types.ts';
 import { calculateFutOvr } from '../src/lib/futAttributes.ts';
+import { inferCoachPriority } from '../src/lib/coachOrder.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+function resolveWritableDataDir(): string {
+  const candidates = [
+    process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : '',
+    path.resolve(process.cwd(), 'data'),
+    path.join(os.tmpdir(), 'nedacis-futsal-data'),
+  ].filter(Boolean);
+
+  for (const dir of candidates) {
+    try {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const probe = path.join(dir, '.write_probe');
+      fs.writeFileSync(probe, 'ok');
+      fs.unlinkSync(probe);
+      return dir;
+    } catch {
+      // try next writable directory
+    }
+  }
+  return path.resolve(process.cwd(), 'data');
 }
 
-const DB_PATH = path.join(DATA_DIR, 'nedacis_futsal.sqlite');
+export const DATA_DIR = resolveWritableDataDir();
+export const DB_PATH = path.join(DATA_DIR, 'nedacis_futsal.sqlite');
 export const db = new DatabaseSync(DB_PATH);
 
-db.exec('PRAGMA journal_mode = WAL;');
+// Flush any pending WAL frames into the main .sqlite file and use single-file DELETE journal mode
+// so container restarts or snapshots never leave data stranded in an uncheckpointed -wal file.
+try {
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+} catch {
+  // ignore if database is not currently in WAL mode
+}
+db.exec('PRAGMA journal_mode = DELETE;');
+db.exec('PRAGMA synchronous = NORMAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
 db.exec(`
@@ -91,6 +120,7 @@ db.exec(`
     playing_history TEXT NOT NULL DEFAULT '[]',
     coaching_history TEXT NOT NULL DEFAULT '[]',
     activity_photos TEXT NOT NULL DEFAULT '[]',
+    display_order INTEGER NOT NULL DEFAULT 100,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
   );
@@ -236,6 +266,7 @@ try {
     ['playing_history', "TEXT NOT NULL DEFAULT '[]'"],
     ['coaching_history', "TEXT NOT NULL DEFAULT '[]'"],
     ['activity_photos', "TEXT NOT NULL DEFAULT '[]'"],
+    ['display_order', 'INTEGER NOT NULL DEFAULT 100'],
   ];
   for (const [col, def] of migrations) {
     if (!existing.has(col)) {
@@ -245,6 +276,17 @@ try {
 } catch {
   // ignore
 }
+
+export const COACH_ORDER_SQL = `
+  display_order ASC,
+  CASE
+    WHEN LOWER(title) LIKE '%kepala%' THEN 1
+    WHEN LOWER(title) LIKE '%asisten%' OR LOWER(title) LIKE '%assiten%' THEN 2
+    WHEN specialty = 'gk' OR LOWER(title) LIKE '%penjaga gawang%' OR LOWER(title) LIKE '%kiper%' THEN 3
+    ELSE 4
+  END ASC,
+  created_at ASC
+`;
 
 export const SEMESTERS = ['Ganjil 2026/2027', 'Genap 2025/2026'];
 export const DEFAULT_SEMESTER = 'Ganjil 2026/2027';
@@ -377,6 +419,7 @@ export function mapCoach(row: Record<string, unknown>): Coach {
     playingHistory,
     coachingHistory,
     activityPhotos,
+    displayOrder: Number(row.display_order ?? 100),
     active: Number(row.active) === 1,
     createdAt: String(row.created_at),
   };
@@ -713,6 +756,27 @@ function seedInitialData(): void {
 
   seedTrainingPrograms();
   seedGalleryItems();
+
+  if (!getSetting('coach_order_migrated_v1')) {
+    const coachRows = db.prepare('SELECT id, title, specialty, created_at FROM coaches').all() as Array<{
+      id: string;
+      title: string;
+      specialty: string;
+      created_at: string;
+    }>;
+    coachRows.sort((a, b) => {
+      const spA: CoachSpecialty = a.specialty === 'gk' ? 'gk' : 'all';
+      const spB: CoachSpecialty = b.specialty === 'gk' ? 'gk' : 'all';
+      const pDiff = inferCoachPriority(a.title, spA) - inferCoachPriority(b.title, spB);
+      if (pDiff !== 0) return pDiff;
+      return a.created_at.localeCompare(b.created_at);
+    });
+    const updOrder = db.prepare('UPDATE coaches SET display_order = ? WHERE id = ?');
+    coachRows.forEach((c, idx) => {
+      updOrder.run(idx + 1, c.id);
+    });
+    setSetting('coach_order_migrated_v1', '1');
+  }
 
   if (!getSetting('gk_attr_migrated_v1')) {
     const gkRows = db.prepare("SELECT * FROM players WHERE position = 'GK'").all() as Array<Record<string, unknown>>;

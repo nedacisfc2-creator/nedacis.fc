@@ -21,6 +21,7 @@ import { PlayerViews, type PlayerTab } from './components/PlayerViews';
 import { CoachAdminViews, type StaffTab } from './components/CoachAdminViews';
 import { ClubFooter } from './components/ClubFooter';
 import { apiRequest } from './lib/api';
+import { sortCoaches } from './lib/coachOrder';
 import type {
   Announcement,
   AppNotification,
@@ -107,7 +108,7 @@ export default function App() {
       try {
         const data = await apiRequest<BootstrapData>('/api/bootstrap', { token: activeToken });
         setPlayers(data.players);
-        setCoaches(data.coaches);
+        setCoaches(sortCoaches(data.coaches));
         setGallery(data.gallery || []);
         setSchedules(data.schedules);
         setPrograms(data.programs || []);
@@ -207,8 +208,15 @@ export default function App() {
             case 'coach:updated': {
               const c = msg.payload as Coach;
               setCoaches((prev) =>
-                prev.some((x) => x.id === c.id) ? prev.map((x) => (x.id === c.id ? c : x)) : [c, ...prev]
+                sortCoaches(prev.some((x) => x.id === c.id) ? prev.map((x) => (x.id === c.id ? c : x)) : [c, ...prev])
               );
+              break;
+            }
+            case 'coaches:reordered': {
+              const list = msg.payload as Coach[];
+              if (Array.isArray(list)) {
+                setCoaches(sortCoaches(list));
+              }
               break;
             }
             case 'coach:deleted': {
@@ -609,6 +617,9 @@ export default function App() {
               clubSettings={clubSettings}
               token={token}
               onFeedback={showToast}
+              onReloadData={() => {
+                if (token) void loadBootstrap(token);
+              }}
             />
           )}
         </main>

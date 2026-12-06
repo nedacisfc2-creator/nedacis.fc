@@ -1,9 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Award,
   BellRing,
   Camera,
   Copy,
+  Database,
+  Download,
   FileDown,
   FileSpreadsheet,
   Image as ImageIcon,
@@ -56,6 +60,7 @@ import { IdCardGenerator } from './IdCardGenerator';
 import { TrainingProgramStudio } from './TrainingProgramStudio';
 import { CoachBiodataView, GalleryView } from './ShowcaseViews';
 import { apiRequest } from '../lib/api';
+import { inferCoachPriority, sortCoaches } from '../lib/coachOrder';
 import { calculateFutOvr, getFutAttributesForPosition } from '../lib/futAttributes';
 import {
   downloadCollectiveReportPdf,
@@ -99,6 +104,7 @@ interface CoachAdminViewsProps {
   clubSettings: ClubSettings;
   token: string;
   onFeedback: (msg: string, isError?: boolean) => void;
+  onReloadData?: () => void;
 }
 
 function previewOvr(position: FutsalPosition, stats: FutStats): number {
@@ -125,7 +131,9 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   clubSettings,
   token,
   onFeedback,
+  onReloadData,
 }) => {
+  const sortedCoaches = useMemo(() => sortCoaches(coaches), [coaches]);
   const isGkCoach = role === 'coach' && coachSpecialty === 'gk';
   const visiblePlayers = useMemo(
     () => (isGkCoach ? players.filter((p) => p.position === 'GK') : players),
@@ -192,10 +200,12 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const [importing, setImporting] = useState(false);
 
   const [coachName, setCoachName] = useState('');
-  const [coachTitle, setCoachTitle] = useState('Pelatih Futsal');
+  const [coachTitle, setCoachTitle] = useState('Pelatih Kepala');
   const [coachSpecialtyForm, setCoachSpecialtyForm] = useState<CoachSpecialty>('all');
+  const [coachOrderForm, setCoachOrderForm] = useState('');
   const [coachCode, setCoachCode] = useState('');
   const [lastCreatedCoachCode, setLastCreatedCoachCode] = useState<{ name: string; code: string } | null>(null);
+  const [reorderingCoaches, setReorderingCoaches] = useState(false);
 
   // Admin Coach Biodata Editor states
   const [editingCoachId, setEditingCoachId] = useState<string | null>(null);
@@ -203,6 +213,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     name: string;
     title: string;
     specialty: CoachSpecialty;
+    displayOrder: number;
     avatarUrl: string;
     license: string;
     bio: string;
@@ -213,6 +224,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     name: '',
     title: '',
     specialty: 'all',
+    displayOrder: 1,
     avatarUrl: '',
     license: '',
     bio: '',
@@ -233,10 +245,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const [galImageUrl, setGalImageUrl] = useState('');
   const [savingGallery, setSavingGallery] = useState(false);
 
-  // Admin Club & School Settings state
+  // Admin Club & School Settings + Backup state
   const [adminSubTab, setAdminSubTab] = useState<'players' | 'coaches' | 'gallery' | 'settings'>('players');
   const [settingsForm, setSettingsForm] = useState<ClubSettings>(clubSettings);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
 
   React.useEffect(() => {
     setSettingsForm(clubSettings);
@@ -642,16 +655,39 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           name: coachName,
           title: coachTitle,
           specialty: coachSpecialtyForm,
+          displayOrder: coachOrderForm.trim() ? Number(coachOrderForm) : undefined,
           accessCode: coachCode,
         },
       });
       setLastCreatedCoachCode({ name: res.coach.name, code: coachCode });
       setCoachName('');
       setCoachCode('');
+      setCoachOrderForm('');
       setCoachSpecialtyForm('all');
       onFeedback(`Akun pelatih ${res.coach.name} berhasil dibuat.`);
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal membuat akun pelatih.', true);
+    }
+  };
+
+  const handleMoveCoach = async (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= sortedCoaches.length || reorderingCoaches) return;
+    const nextOrder = [...sortedCoaches];
+    const [moved] = nextOrder.splice(index, 1);
+    nextOrder.splice(targetIndex, 0, moved);
+    setReorderingCoaches(true);
+    try {
+      await apiRequest('/api/coaches/reorder', {
+        method: 'PUT',
+        token,
+        body: { orderedIds: nextOrder.map((c) => c.id) },
+      });
+      onFeedback('Urutan tampil Biodata Pelatih berhasil diperbarui.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal mengubah urutan pelatih.', true);
+    } finally {
+      setReorderingCoaches(false);
     }
   };
 
@@ -689,6 +725,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       name: c.name,
       title: c.title,
       specialty: c.specialty || 'all',
+      displayOrder: c.displayOrder || inferCoachPriority(c.title, c.specialty || 'all'),
       avatarUrl: c.avatarUrl || '',
       license: c.license || '',
       bio: c.bio || '',
@@ -711,6 +748,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           name: coachBioForm.name,
           title: coachBioForm.title,
           specialty: coachBioForm.specialty,
+          displayOrder: coachBioForm.displayOrder,
           avatarUrl: coachBioForm.avatarUrl.trim(),
           license: coachBioForm.license.trim(),
           bio: coachBioForm.bio.trim(),
@@ -726,11 +764,59 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         },
       });
       setEditingCoachId(null);
-      onFeedback('Biodata, history, lisensi, dan foto kegiatan pelatih berhasil disimpan.');
+      onFeedback('Biodata, urutan, history, lisensi, dan foto kegiatan pelatih berhasil disimpan.');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan biodata pelatih.', true);
     } finally {
       setSavingCoachProfile(false);
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    setBackupBusy(true);
+    try {
+      const backup = await apiRequest<Record<string, unknown>>('/api/admin/backup', { token });
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `nedacis-futsal-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      onFeedback('File backup database (.json) berhasil diunduh.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal mengunduh backup database.', true);
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRestoreBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupBusy(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const res = await apiRequest<{ ok: boolean; counts: { players: number; coaches: number; gallery: number; schedules: number } }>(
+        '/api/admin/restore',
+        {
+          method: 'POST',
+          token,
+          body: parsed,
+        }
+      );
+      onReloadData?.();
+      onFeedback(
+        `Database berhasil dipulihkan (${res.counts.players} pemain, ${res.counts.coaches} pelatih, ${res.counts.gallery} foto galeri).`
+      );
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal memulihkan file backup database.', true);
+    } finally {
+      setBackupBusy(false);
     }
   };
 
@@ -913,7 +999,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   if (tab === 'coaches') {
     return (
       <CoachBiodataView
-        coaches={coaches}
+        coaches={sortedCoaches}
         clubSettings={clubSettings}
         canEdit={role === 'admin'}
         onOpenAdminCoaches={() => {
@@ -2032,6 +2118,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
         {/* SUB-TAB: SETTINGS */}
         {adminSubTab === 'settings' && (
+          <>
           <form onSubmit={handleSaveClubSettings} className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-6">
             <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -2287,6 +2374,44 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               </div>
             </div>
           </form>
+
+          {/* Database Backup & Restore Card */}
+          <div className="mt-6 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+              <div>
+                <h3 className="font-display font-bold text-lg text-slate-900 flex items-center gap-2">
+                  <Database className="w-5 h-5 text-emerald-600" />
+                  <span>Backup & Pulihkan Database (.json)</span>
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Lingkungan Preview dan aplikasi yang sudah di-Publish berjalan di container terpisah dengan penyimpanan lokal masing-masing. Unduh file backup dari Preview lalu pulihkan di halaman Publish agar seluruh data pemain, pelatih, jadwal, galeri, dan penilaian ikut terbawa.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={backupBusy}
+                  onClick={handleDownloadBackup}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{backupBusy ? 'Memproses...' : 'Unduh Backup Database (.json)'}</span>
+                </button>
+                <label className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer">
+                  <Upload className="w-4 h-4" />
+                  <span>Pulihkan dari Backup (.json)</span>
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    disabled={backupBusy}
+                    onChange={handleRestoreBackup}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+          </>
         )}
 
         {/* Player Management + CSV/Excel Import Export */}
@@ -2588,17 +2713,19 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         {/* Coach Account, Role & Biodata Management */}
         {adminSubTab === 'coaches' && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-6">
-          <div>
-            <h2 className="font-display font-bold text-xl text-slate-900 flex items-center gap-2">
-              <KeyRound className="w-5 h-5 text-amber-600" />
-              <span>Manajemen Akun, Role & Biodata Pelatih</span>
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Buat kode login pelatih (termasuk Role Khusus Penjaga Gawang / GK) dan lengkapi biodata, lisensi, history bermain/melatih, serta foto kegiatan pelatih
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display font-bold text-xl text-slate-900 flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-amber-600" />
+                <span>Manajemen Akun, Role, Urutan & Biodata Pelatih</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Urutan bawaan Biodata Pelatih: 1. Pelatih Kepala → 2. Asisten Pelatih → 3. Pelatih Penjaga Gawang. Gunakan tombol ↑ / ↓ atau isi nomor urutan untuk mengatur posisi tampil.
+              </p>
+            </div>
           </div>
 
-          <form onSubmit={handleCreateCoach} className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+          <form onSubmit={handleCreateCoach} className="grid grid-cols-1 sm:grid-cols-6 gap-3">
             <input
               type="text"
               required
@@ -2611,7 +2738,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               type="text"
               value={coachTitle}
               onChange={(e) => setCoachTitle(e.target.value)}
-              placeholder="Jabatan (Pelatih Kepala)"
+              placeholder="Jabatan (Pelatih Kepala / Asisten)"
               className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
             />
             <select
@@ -2622,6 +2749,16 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               <option value="all">Pelatih Tim (Semua Posisi)</option>
               <option value="gk">Pelatih Penjaga Gawang (Khusus GK)</option>
             </select>
+            <input
+              type="number"
+              min={1}
+              max={999}
+              value={coachOrderForm}
+              onChange={(e) => setCoachOrderForm(e.target.value)}
+              placeholder="Urutan (Otomatis)"
+              title="Kosongkan untuk urutan otomatis sesuai jabatan"
+              className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 font-mono text-sm"
+            />
             <div className="flex gap-1.5">
               <input
                 type="text"
@@ -2629,7 +2766,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 value={coachCode}
                 onChange={(e) => setCoachCode(e.target.value)}
                 placeholder="Buat Kode Pelatih"
-                className="flex-1 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 font-mono text-sm"
+                className="flex-1 min-w-0 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 font-mono text-sm"
               />
               <button
                 type="button"
@@ -2638,7 +2775,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   const rnd = Math.random().toString(36).slice(2, 6).toUpperCase();
                   setCoachCode(`PLT-${rnd}`);
                 }}
-                className="px-3 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700"
+                className="px-3 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 shrink-0"
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
@@ -2702,7 +2839,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Pelatih</label>
                   <input
@@ -2735,6 +2872,20 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     <option value="all">Pelatih Tim (Semua Posisi)</option>
                     <option value="gk">Pelatih Penjaga Gawang (Khusus GK)</option>
                   </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Urutan Tampil (1 = Teratas)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    required
+                    value={coachBioForm.displayOrder}
+                    onChange={(e) =>
+                      setCoachBioForm((prev) => ({ ...prev, displayOrder: Math.max(1, Number(e.target.value) || 1) }))
+                    }
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-sm"
+                  />
                 </div>
               </div>
 
@@ -2925,14 +3076,39 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           )}
 
           <div className="divide-y divide-slate-100 border-t border-slate-200">
-            {coaches.length === 0 ? (
+            {sortedCoaches.length === 0 ? (
               <p className="py-6 text-center text-sm text-slate-500">
                 Belum ada akun pelatih. Buat kode akses pelatih di atas agar pelatih bisa login.
               </p>
             ) : (
-              coaches.map((c) => (
+              sortedCoaches.map((c, idx) => (
                 <div key={c.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="w-7 h-7 rounded-lg bg-slate-900 text-amber-300 font-mono text-xs font-bold flex items-center justify-center">
+                        #{idx + 1}
+                      </span>
+                      <div className="flex flex-col">
+                        <button
+                          type="button"
+                          title="Naikkan urutan"
+                          disabled={idx === 0 || reorderingCoaches}
+                          onClick={() => handleMoveCoach(idx, -1)}
+                          className="p-0.5 rounded hover:bg-slate-100 text-slate-600 disabled:opacity-30"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Turunkan urutan"
+                          disabled={idx === sortedCoaches.length - 1 || reorderingCoaches}
+                          onClick={() => handleMoveCoach(idx, 1)}
+                          className="p-0.5 rounded hover:bg-slate-100 text-slate-600 disabled:opacity-30"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
                     <img
                       src={c.avatarUrl}
                       alt={c.name}

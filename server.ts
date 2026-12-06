@@ -6,6 +6,7 @@ import path from 'node:path';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
+  COACH_ORDER_SQL,
   DEFAULT_SEMESTER,
   SEMESTERS,
   calculateOvr,
@@ -23,6 +24,7 @@ import {
   mapReport,
   mapSchedule,
   saveClubSettings,
+  setSetting,
   uid,
 } from './server/db.ts';
 import {
@@ -38,6 +40,7 @@ import {
   verifySecret,
 } from './server/auth.ts';
 import { generateProgressiveTrainingProgram } from './server/ai.ts';
+import { inferCoachPriority } from './src/lib/coachOrder.ts';
 import type {
   ActivityType,
   AnnouncementCategory,
@@ -63,7 +66,7 @@ interface AuthedSocket extends WebSocket {
 }
 
 const app = express();
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
@@ -190,7 +193,7 @@ app.get('/api/auth/status', (_req, res) => {
   ).map(mapGalleryItem);
 
   const coachProfiles = (
-    db.prepare('SELECT * FROM coaches WHERE active = 1 ORDER BY created_at DESC').all() as Array<Record<string, unknown>>
+    db.prepare(`SELECT * FROM coaches WHERE active = 1 ORDER BY ${COACH_ORDER_SQL}`).all() as Array<Record<string, unknown>>
   ).map((r) => ({
     ...mapCoach(r),
     codeHint: '',
@@ -321,7 +324,7 @@ app.get('/api/bootstrap', requireAuth(), (req: AuthenticatedRequest, res) => {
   const isGkCoach = user.role === 'coach' && user.coachSpecialty === 'gk';
   const players = isGkCoach ? allPlayers.filter((p) => p.position === 'GK') : allPlayers;
 
-  const allCoaches = (db.prepare('SELECT * FROM coaches ORDER BY created_at DESC').all() as Array<Record<string, unknown>>).map(mapCoach);
+  const allCoaches = (db.prepare(`SELECT * FROM coaches ORDER BY ${COACH_ORDER_SQL}`).all() as Array<Record<string, unknown>>).map(mapCoach);
   const coaches =
     user.role === 'admin'
       ? allCoaches
@@ -958,6 +961,13 @@ function broadcastCoachUpdate(coach: ReturnType<typeof mapCoach>) {
   broadcastEvent('coach:updated', { ...coach, codeHint: '' }, (u) => u.role !== 'admin');
 }
 
+function parseDisplayOrder(raw: unknown, fallback: number): number {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(1, Math.min(999, Math.round(num)));
+}
+
 app.post('/api/coaches', requireAuth(['admin']), (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 100);
   const title = String(req.body?.title || 'Pelatih Futsal').trim().slice(0, 100);
@@ -965,6 +975,7 @@ app.post('/api/coaches', requireAuth(['admin']), (req, res) => {
   const accessCode = String(req.body?.accessCode || '').trim();
   const bio = String(req.body?.bio || '').trim().slice(0, 1000);
   const license = String(req.body?.license || '').trim().slice(0, 160);
+  const displayOrder = parseDisplayOrder(req.body?.displayOrder, inferCoachPriority(title, specialty));
   const playingHistory = Array.isArray(req.body?.playingHistory)
     ? req.body.playingHistory.map((s: unknown) => String(s).trim().slice(0, 180)).filter(Boolean).slice(0, 20)
     : [];
@@ -1002,8 +1013,8 @@ app.post('/api/coaches', requireAuth(['admin']), (req, res) => {
   db.prepare(`
     INSERT INTO coaches (
       id, name, title, specialty, code_hash, code_salt, code_hint, avatar_url,
-      bio, license, playing_history, coaching_history, activity_photos, active, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 1, ?)
+      bio, license, playing_history, coaching_history, activity_photos, display_order, active, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, 1, ?)
   `).run(
     id,
     name,
@@ -1017,12 +1028,49 @@ app.post('/api/coaches', requireAuth(['admin']), (req, res) => {
     license,
     JSON.stringify(playingHistory),
     JSON.stringify(coachingHistory),
+    displayOrder,
     now
   );
 
   const coach = mapCoach(db.prepare('SELECT * FROM coaches WHERE id = ?').get(id) as Record<string, unknown>);
   broadcastCoachUpdate(coach);
   res.status(201).json({ coach });
+});
+
+app.put('/api/coaches/reorder', requireAuth(['admin']), (req, res) => {
+  const orderedIds: string[] = Array.isArray(req.body?.orderedIds)
+    ? req.body.orderedIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+    : [];
+  if (orderedIds.length === 0) {
+    res.status(400).json({ error: 'Daftar urutan ID pelatih wajib dikirim.' });
+    return;
+  }
+
+  const upd = db.prepare('UPDATE coaches SET display_order = ? WHERE id = ?');
+  db.exec('BEGIN;');
+  try {
+    orderedIds.forEach((cid, idx) => {
+      upd.run(idx + 1, cid);
+    });
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memperbarui urutan pelatih.' });
+    return;
+  }
+
+  const allCoaches = (
+    db.prepare(`SELECT * FROM coaches ORDER BY ${COACH_ORDER_SQL}`).all() as Array<Record<string, unknown>>
+  ).map(mapCoach);
+
+  broadcastEvent('coaches:reordered', allCoaches, (u) => u.role === 'admin');
+  broadcastEvent(
+    'coaches:reordered',
+    allCoaches.filter((c) => c.active).map((c) => ({ ...c, codeHint: '' })),
+    (u) => u.role !== 'admin'
+  );
+
+  res.json({ coaches: allCoaches });
 });
 
 app.patch('/api/coaches/:id', requireAuth(['admin']), (req, res) => {
@@ -1038,6 +1086,10 @@ app.patch('/api/coaches/:id', requireAuth(['admin']), (req, res) => {
   }
   if (req.body?.specialty === 'gk' || req.body?.specialty === 'all') {
     db.prepare('UPDATE coaches SET specialty = ? WHERE id = ?').run(req.body.specialty, id);
+  }
+  if (req.body?.displayOrder !== undefined) {
+    const order = parseDisplayOrder(req.body.displayOrder, Number(row.display_order ?? 100));
+    db.prepare('UPDATE coaches SET display_order = ? WHERE id = ?').run(order, id);
   }
   if (typeof req.body?.newCode === 'string' && req.body.newCode.trim().length >= 4) {
     const newCode = req.body.newCode.trim();
@@ -1203,10 +1255,12 @@ app.put('/api/coaches/:id/profile', requireAuth(['admin']), (req, res) => {
     activityPhotos = validated;
   }
 
+  const displayOrder = parseDisplayOrder(req.body?.displayOrder, current.displayOrder);
+
   db.prepare(`
     UPDATE coaches SET
       name = ?, title = ?, specialty = ?, avatar_url = ?, bio = ?, license = ?,
-      playing_history = ?, coaching_history = ?, activity_photos = ?
+      playing_history = ?, coaching_history = ?, activity_photos = ?, display_order = ?
     WHERE id = ?
   `).run(
     name,
@@ -1218,6 +1272,7 @@ app.put('/api/coaches/:id/profile', requireAuth(['admin']), (req, res) => {
     JSON.stringify(playingHistory),
     JSON.stringify(coachingHistory),
     JSON.stringify(activityPhotos),
+    displayOrder,
     id
   );
 
@@ -1910,6 +1965,447 @@ app.post('/api/notifications/read-all', requireAuth(), (req: AuthenticatedReques
     }
   }
   res.json({ ok: true });
+});
+
+// ---------- ADMIN DATABASE BACKUP & RESTORE ----------
+app.get('/api/admin/backup', requireAuth(['admin']), (_req, res) => {
+  const clubSettings = getClubSettings();
+  const currentSemester = getSetting('current_semester') || clubSettings.currentSemester || DEFAULT_SEMESTER;
+  const players = (db.prepare('SELECT * FROM players ORDER BY created_at ASC').all() as Array<Record<string, unknown>>).map(mapPlayer);
+  const coachesRaw = db.prepare(`SELECT * FROM coaches ORDER BY ${COACH_ORDER_SQL}`).all() as Array<Record<string, unknown>>;
+  const coaches = coachesRaw.map((row) => ({
+    ...mapCoach(row),
+    codeHash: String(row.code_hash),
+    codeSalt: String(row.code_salt),
+  }));
+  const gallery = (db.prepare('SELECT * FROM gallery_items ORDER BY created_at ASC').all() as Array<Record<string, unknown>>).map(mapGalleryItem);
+  const schedules = (db.prepare('SELECT * FROM schedules ORDER BY created_at ASC').all() as Array<Record<string, unknown>>).map(mapSchedule);
+  const programs = (db.prepare('SELECT * FROM training_programs ORDER BY created_at ASC').all() as Array<Record<string, unknown>>).map(mapProgram);
+  const attendance = (db.prepare('SELECT * FROM attendance ORDER BY recorded_at ASC').all() as Array<Record<string, unknown>>).map(mapAttendance);
+  const evaluations = (db.prepare('SELECT * FROM evaluations ORDER BY created_at ASC').all() as Array<Record<string, unknown>>).map(mapEvaluation);
+  const announcements = (db.prepare('SELECT * FROM announcements ORDER BY created_at ASC').all() as Array<Record<string, unknown>>).map(mapAnnouncement);
+  const reports = (db.prepare('SELECT * FROM semester_reports ORDER BY updated_at ASC').all() as Array<Record<string, unknown>>).map(mapReport);
+
+  res.json({
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    currentSemester,
+    clubSettings,
+    players,
+    coaches,
+    gallery,
+    schedules,
+    programs,
+    attendance,
+    evaluations,
+    announcements,
+    reports,
+  });
+});
+
+app.post('/api/admin/restore', requireAuth(['admin']), (req, res) => {
+  const payload = req.body as Record<string, unknown> | undefined;
+  if (!payload || typeof payload !== 'object' || Number(payload.version) !== 1) {
+    res.status(400).json({ error: 'Format file backup tidak dikenali. Gunakan file backup JSON dari aplikasi ini.' });
+    return;
+  }
+
+  const playersList = Array.isArray(payload.players) ? payload.players : [];
+  const coachesList = Array.isArray(payload.coaches) ? payload.coaches : [];
+  const galleryList = Array.isArray(payload.gallery) ? payload.gallery : [];
+  const schedulesList = Array.isArray(payload.schedules) ? payload.schedules : [];
+  const programsList = Array.isArray(payload.programs) ? payload.programs : [];
+  const attendanceList = Array.isArray(payload.attendance) ? payload.attendance : [];
+  const evaluationsList = Array.isArray(payload.evaluations) ? payload.evaluations : [];
+  const announcementsList = Array.isArray(payload.announcements) ? payload.announcements : [];
+  const reportsList = Array.isArray(payload.reports) ? payload.reports : [];
+
+  // Validate embedded image URLs before committing any write
+  const rawSettings = payload.clubSettings && typeof payload.clubSettings === 'object' ? (payload.clubSettings as Record<string, unknown>) : null;
+  if (rawSettings?.logoUrl && !isSafeImageSource(String(rawSettings.logoUrl), 900_000)) {
+    res.status(400).json({ error: 'Logo klub pada file backup tidak valid.' });
+    return;
+  }
+  if (rawSettings?.heroImageUrl && !isSafeImageSource(String(rawSettings.heroImageUrl), 1_800_000)) {
+    res.status(400).json({ error: 'Gambar beranda pada file backup tidak valid.' });
+    return;
+  }
+  for (const p of playersList) {
+    if (p && typeof p === 'object' && (p as Record<string, unknown>).avatarUrl) {
+      if (!isSafeImageSource(String((p as Record<string, unknown>).avatarUrl), 950_000)) {
+        res.status(400).json({ error: 'Salah satu foto pemain pada file backup tidak valid.' });
+        return;
+      }
+    }
+  }
+  for (const c of coachesList) {
+    if (!c || typeof c !== 'object') continue;
+    const obj = c as Record<string, unknown>;
+    if (obj.avatarUrl && !isSafeImageSource(String(obj.avatarUrl), 950_000)) {
+      res.status(400).json({ error: 'Salah satu foto pelatih pada file backup tidak valid.' });
+      return;
+    }
+    if (Array.isArray(obj.activityPhotos)) {
+      for (const ph of obj.activityPhotos) {
+        if (ph && typeof ph === 'object' && (ph as Record<string, unknown>).imageUrl) {
+          if (!isSafeImageSource(String((ph as Record<string, unknown>).imageUrl), 950_000)) {
+            res.status(400).json({ error: 'Salah satu foto kegiatan pelatih pada file backup tidak valid.' });
+            return;
+          }
+        }
+      }
+    }
+  }
+  for (const g of galleryList) {
+    if (g && typeof g === 'object' && (g as Record<string, unknown>).imageUrl) {
+      if (!isSafeImageSource(String((g as Record<string, unknown>).imageUrl), 950_000)) {
+        res.status(400).json({ error: 'Salah satu foto galeri pada file backup tidak valid.' });
+        return;
+      }
+    }
+  }
+
+  const now = new Date().toISOString();
+
+  db.exec('BEGIN;');
+  try {
+    if (rawSettings) {
+      const current = getClubSettings();
+      saveClubSettings({
+        ...current,
+        schoolName: String(rawSettings.schoolName ?? current.schoolName).slice(0, 120),
+        teamName: String(rawSettings.teamName ?? current.teamName).slice(0, 80),
+        tagline: String(rawSettings.tagline ?? current.tagline).slice(0, 80),
+        schoolAddress: String(rawSettings.schoolAddress ?? current.schoolAddress).slice(0, 200),
+        advisorName: String(rawSettings.advisorName ?? current.advisorName).slice(0, 100),
+        headCoachTitle: String(rawSettings.headCoachTitle ?? current.headCoachTitle).slice(0, 100),
+        logoUrl: String(rawSettings.logoUrl || current.logoUrl),
+        heroImageUrl: String(rawSettings.heroImageUrl || current.heroImageUrl),
+        instagram: String(rawSettings.instagram ?? current.instagram).slice(0, 160),
+        tiktok: String(rawSettings.tiktok ?? current.tiktok).slice(0, 160),
+        youtube: String(rawSettings.youtube ?? current.youtube).slice(0, 160),
+        whatsapp: String(rawSettings.whatsapp ?? current.whatsapp).slice(0, 160),
+        currentSemester: String(rawSettings.currentSemester ?? payload.currentSemester ?? current.currentSemester).slice(0, 40),
+        accentTheme: (['emerald', 'gold', 'crimson'].includes(String(rawSettings.accentTheme))
+          ? rawSettings.accentTheme
+          : current.accentTheme) as ClubSettings['accentTheme'],
+      });
+    } else if (typeof payload.currentSemester === 'string' && payload.currentSemester.trim()) {
+      setSetting('current_semester', payload.currentSemester.trim().slice(0, 40));
+    }
+
+    if (playersList.length > 0) {
+      db.exec('DELETE FROM players;');
+      const insPlayer = db.prepare(`
+        INSERT INTO players (
+          id, nisn, name, class_name, position, jersey_number, avatar_url, status,
+          ovr, pac, sho, pas, dri, def, phy, goals, assists, matches_played, clean_sheets, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of playersList) {
+        if (!item || typeof item !== 'object') continue;
+        const p = item as Record<string, unknown>;
+        const nisn = String(p.nisn || '').trim();
+        const name = String(p.name || '').trim();
+        if (!nisn || !name) continue;
+        const pos = (['GK', 'ANC', 'FLK', 'PIV'].includes(String(p.position)) ? p.position : 'FLK') as FutsalPosition;
+        const rawStats = (p.stats && typeof p.stats === 'object' ? p.stats : {}) as Record<string, unknown>;
+        const stats: FutStats = {
+          pac: clampStat(rawStats.pac, 65),
+          sho: clampStat(rawStats.sho, 65),
+          pas: clampStat(rawStats.pas, 65),
+          dri: clampStat(rawStats.dri, 65),
+          def: clampStat(rawStats.def, 65),
+          phy: clampStat(rawStats.phy, 65),
+        };
+        const ovr = calculateOvr(pos, stats);
+        const status = ['aktif', 'cedera', 'nonaktif'].includes(String(p.status)) ? String(p.status) : 'aktif';
+        insPlayer.run(
+          String(p.id || uid('ply')),
+          nisn,
+          name,
+          String(p.className || 'VIII-A'),
+          pos,
+          Math.max(1, Math.min(99, Number(p.jerseyNumber) || 10)),
+          String(p.avatarUrl || ''),
+          status,
+          ovr,
+          stats.pac,
+          stats.sho,
+          stats.pas,
+          stats.dri,
+          stats.def,
+          stats.phy,
+          Math.max(0, Number(p.goals) || 0),
+          Math.max(0, Number(p.assists) || 0),
+          Math.max(0, Number(p.matchesPlayed) || 0),
+          Math.max(0, Number(p.cleanSheets) || 0),
+          String(p.createdAt || now),
+          String(p.updatedAt || now)
+        );
+      }
+    }
+
+    if (coachesList.length > 0) {
+      db.exec('DELETE FROM coaches;');
+      const insCoach = db.prepare(`
+        INSERT INTO coaches (
+          id, name, title, specialty, code_hash, code_salt, code_hint, avatar_url,
+          bio, license, playing_history, coaching_history, activity_photos, display_order, active, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of coachesList) {
+        if (!item || typeof item !== 'object') continue;
+        const c = item as Record<string, unknown>;
+        const name = String(c.name || '').trim();
+        if (!name) continue;
+        const title = String(c.title || 'Pelatih Futsal').trim();
+        const specialty: CoachSpecialty = c.specialty === 'gk' ? 'gk' : 'all';
+        const fallbackAuth = hashSecret(`PLT-${crypto.randomBytes(3).toString('hex').toUpperCase()}`);
+        const codeHash = typeof c.codeHash === 'string' && c.codeHash ? c.codeHash : fallbackAuth.hash;
+        const codeSalt = typeof c.codeSalt === 'string' && c.codeSalt ? c.codeSalt : fallbackAuth.salt;
+        insCoach.run(
+          String(c.id || uid('cch')),
+          name,
+          title,
+          specialty,
+          codeHash,
+          codeSalt,
+          String(c.codeHint || 'PL***'),
+          String(c.avatarUrl || '/src/assets/images/coach_avatar_head_1796372631848.jpg'),
+          String(c.bio || ''),
+          String(c.license || ''),
+          JSON.stringify(Array.isArray(c.playingHistory) ? c.playingHistory : []),
+          JSON.stringify(Array.isArray(c.coachingHistory) ? c.coachingHistory : []),
+          JSON.stringify(Array.isArray(c.activityPhotos) ? c.activityPhotos : []),
+          parseDisplayOrder(c.displayOrder, inferCoachPriority(title, specialty)),
+          c.active === false ? 0 : 1,
+          String(c.createdAt || now)
+        );
+      }
+    }
+
+    if (galleryList.length > 0) {
+      db.exec('DELETE FROM gallery_items;');
+      const insGal = db.prepare(`
+        INSERT INTO gallery_items (id, title, caption, category, event_date, image_url, uploaded_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of galleryList) {
+        if (!item || typeof item !== 'object') continue;
+        const g = item as Record<string, unknown>;
+        if (!g.title || !g.imageUrl) continue;
+        const cat = ['latihan', 'pertandingan', 'prestasi', 'kebersamaan'].includes(String(g.category))
+          ? String(g.category)
+          : 'latihan';
+        insGal.run(
+          String(g.id || uid('gal')),
+          String(g.title),
+          String(g.caption || ''),
+          cat,
+          String(g.eventDate || now.slice(0, 10)),
+          String(g.imageUrl),
+          String(g.uploadedBy || 'Administrator'),
+          String(g.createdAt || now)
+        );
+      }
+    }
+
+    if (programsList.length > 0) {
+      db.exec('DELETE FROM training_programs;');
+      const insProg = db.prepare(`
+        INSERT INTO training_programs (
+          id, title, focus_area, target_attributes, level, duration_minutes,
+          equipment, objective, progression_note, drills, created_by, source, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of programsList) {
+        if (!item || typeof item !== 'object') continue;
+        const pr = item as Record<string, unknown>;
+        if (!pr.title) continue;
+        insProg.run(
+          String(pr.id || uid('prg')),
+          String(pr.title),
+          String(pr.focusArea || ''),
+          JSON.stringify(Array.isArray(pr.targetAttributes) ? pr.targetAttributes : []),
+          ['Dasar', 'Menengah', 'Kompetitif'].includes(String(pr.level)) ? String(pr.level) : 'Menengah',
+          Math.max(15, Number(pr.durationMinutes) || 90),
+          String(pr.equipment || ''),
+          String(pr.objective || ''),
+          String(pr.progressionNote || ''),
+          JSON.stringify(Array.isArray(pr.drills) ? pr.drills : []),
+          String(pr.createdBy || 'Pelatih'),
+          pr.source === 'ai' ? 'ai' : 'manual',
+          String(pr.createdAt || now),
+          String(pr.updatedAt || now)
+        );
+      }
+    }
+
+    if (schedulesList.length > 0) {
+      db.exec('DELETE FROM schedules;');
+      const insSch = db.prepare(`
+        INSERT INTO schedules (
+          id, title, activity_type, date, start_time, end_time, location, coach_name, notes,
+          status, semester, program_id, active_session_token, session_activated_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of schedulesList) {
+        if (!item || typeof item !== 'object') continue;
+        const s = item as Record<string, unknown>;
+        if (!s.title) continue;
+        insSch.run(
+          String(s.id || uid('sch')),
+          String(s.title),
+          String(s.activityType || 'latihan_rutin'),
+          String(s.date || now.slice(0, 10)),
+          String(s.startTime || '15:30'),
+          String(s.endTime || '17:30'),
+          String(s.location || ''),
+          String(s.coachName || 'Pelatih'),
+          String(s.notes || ''),
+          String(s.status || 'terjadwal'),
+          String(s.semester || DEFAULT_SEMESTER),
+          s.programId ? String(s.programId) : null,
+          s.activeSessionToken ? String(s.activeSessionToken) : null,
+          s.sessionActivatedAt ? String(s.sessionActivatedAt) : null,
+          String(s.createdAt || now),
+          String(s.updatedAt || now)
+        );
+      }
+    }
+
+    if (attendanceList.length > 0) {
+      db.exec('DELETE FROM attendance;');
+      const insAtt = db.prepare(`
+        INSERT OR IGNORE INTO attendance (id, schedule_id, player_id, status, method, recorded_by, recorded_at, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of attendanceList) {
+        if (!item || typeof item !== 'object') continue;
+        const a = item as Record<string, unknown>;
+        if (!a.scheduleId || !a.playerId) continue;
+        insAtt.run(
+          String(a.id || uid('att')),
+          String(a.scheduleId),
+          String(a.playerId),
+          ['hadir', 'izin', 'sakit', 'alpa'].includes(String(a.status)) ? String(a.status) : 'hadir',
+          ['barcode_siswa', 'barcode_pelatih', 'manual'].includes(String(a.method)) ? String(a.method) : 'manual',
+          String(a.recordedBy || 'Pelatih'),
+          String(a.recordedAt || now),
+          String(a.notes || '')
+        );
+      }
+    }
+
+    if (evaluationsList.length > 0) {
+      db.exec('DELETE FROM evaluations;');
+      const insEv = db.prepare(`
+        INSERT INTO evaluations (
+          id, player_id, evaluator_name, evaluator_role, context, match_title,
+          previous_ovr, new_ovr, pac, sho, pas, dri, def, phy,
+          goals_added, assists_added, clean_sheets_added, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of evaluationsList) {
+        if (!item || typeof item !== 'object') continue;
+        const ev = item as Record<string, unknown>;
+        if (!ev.playerId) continue;
+        const st = (ev.stats && typeof ev.stats === 'object' ? ev.stats : {}) as Record<string, unknown>;
+        insEv.run(
+          String(ev.id || uid('evl')),
+          String(ev.playerId),
+          String(ev.evaluatorName || 'Pelatih'),
+          ev.evaluatorRole === 'admin' ? 'admin' : 'coach',
+          ['latihan', 'pertandingan', 'tes_berkala'].includes(String(ev.context)) ? String(ev.context) : 'latihan',
+          String(ev.matchTitle || ''),
+          Number(ev.previousOvr) || 70,
+          Number(ev.newOvr) || 70,
+          clampStat(st.pac, 70),
+          clampStat(st.sho, 70),
+          clampStat(st.pas, 70),
+          clampStat(st.dri, 70),
+          clampStat(st.def, 70),
+          clampStat(st.phy, 70),
+          Number(ev.goalsAdded) || 0,
+          Number(ev.assistsAdded) || 0,
+          Number(ev.cleanSheetsAdded) || 0,
+          String(ev.notes || ''),
+          String(ev.createdAt || now)
+        );
+      }
+    }
+
+    if (announcementsList.length > 0) {
+      db.exec('DELETE FROM announcements;');
+      const insAnn = db.prepare(`
+        INSERT INTO announcements (id, title, content, category, pinned, author_name, author_role, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of announcementsList) {
+        if (!item || typeof item !== 'object') continue;
+        const an = item as Record<string, unknown>;
+        if (!an.title) continue;
+        insAnn.run(
+          String(an.id || uid('ann')),
+          String(an.title),
+          String(an.content || ''),
+          ['penting', 'jadwal', 'pertandingan', 'umum'].includes(String(an.category)) ? String(an.category) : 'umum',
+          an.pinned ? 1 : 0,
+          String(an.authorName || 'Admin'),
+          an.authorRole === 'coach' ? 'coach' : 'admin',
+          String(an.createdAt || now)
+        );
+      }
+    }
+
+    if (reportsList.length > 0) {
+      db.exec('DELETE FROM semester_reports;');
+      const insRep = db.prepare(`
+        INSERT OR IGNORE INTO semester_reports (
+          id, semester, player_id, attendance_pct, total_sessions, present_count, ovr_score,
+          predicate, description, coach_name, status, published_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of reportsList) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        if (!r.playerId || !r.semester) continue;
+        insRep.run(
+          String(r.id || uid('rep')),
+          String(r.semester),
+          String(r.playerId),
+          Number(r.attendancePct) || 0,
+          Number(r.totalSessions) || 0,
+          Number(r.presentCount) || 0,
+          Number(r.ovrScore) || 70,
+          String(r.predicate || 'Baik (B)'),
+          String(r.description || ''),
+          String(r.coachName || 'Pelatih'),
+          r.status === 'final' ? 'final' : 'draft',
+          r.publishedAt ? String(r.publishedAt) : null,
+          String(r.updatedAt || now)
+        );
+      }
+    }
+
+    setSetting('coach_order_migrated_v1', '1');
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memulihkan database.' });
+    return;
+  }
+
+  res.json({
+    ok: true,
+    counts: {
+      players: playersList.length,
+      coaches: coachesList.length,
+      gallery: galleryList.length,
+      schedules: schedulesList.length,
+    },
+  });
 });
 
 // ---------- VITE / STATIC SERVING ----------

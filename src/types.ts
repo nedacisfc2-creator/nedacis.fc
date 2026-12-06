@@ -68,6 +68,7 @@ export interface Coach {
   playingHistory: string[];
   coachingHistory: string[];
   activityPhotos: CoachActivityPhoto[];
+  displayOrder: number;
   active: boolean;
   createdAt: string;
 }

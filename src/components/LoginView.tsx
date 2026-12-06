@@ -11,6 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { sortCoaches } from '../lib/coachOrder';
 import { ClubFooter } from './ClubFooter';
 import { CoachBiodataView, GalleryView } from './ShowcaseViews';
 import type { ClubSettings, Coach, GalleryItem, SessionUser, UserRole } from '../types';
@@ -176,7 +177,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           {publicView === 'gallery' ? (
             <GalleryView items={status?.gallery || []} clubSettings={activeSettings} />
           ) : (
-            <CoachBiodataView coaches={status?.coachProfiles || []} clubSettings={activeSettings} />
+            <CoachBiodataView coaches={sortCoaches(status?.coachProfiles || [])} clubSettings={activeSettings} />
           )}
         </main>
 
