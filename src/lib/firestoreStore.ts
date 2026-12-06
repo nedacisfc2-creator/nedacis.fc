@@ -761,9 +761,86 @@ export async function fetchPublicShowcase(): Promise<PublicShowcaseData> {
   return { clubSettings, gallery, coaches };
 }
 
-export async function syncPublicPlayerCount(): Promise<number> {
+export function subscribePublicShowcase(
+  onUpdate: (patch: Partial<PublicShowcaseData>) => void
+): Unsubscribe {
+  const unsubs: Unsubscribe[] = [];
+
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'clubSettings', 'main'),
+      (snap) => {
+        if (snap.exists()) {
+          onUpdate({ clubSettings: docToClubSettings(snap.data() as Record<string, unknown>) });
+        }
+      },
+      () => {
+        // Ignore transient offline/unseeded error on public screen
+      }
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'gallery'), where('isPublic', '==', true), limit(40)),
+      (snap) => {
+        const gallery = snap.docs
+          .map((d) => docToGallery(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.createdAt.localeCompare(a.createdAt));
+        onUpdate({ gallery });
+      },
+      () => {
+        onUpdate({ gallery: [] });
+      }
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'coaches'), where('isPublic', '==', true), where('active', '==', true), limit(30)),
+      (snap) => {
+        void Promise.all(
+          snap.docs.map(async (cDoc) => {
+            let photos: CoachActivityPhoto[] = [];
+            try {
+              const pSnap = await getDocs(
+                query(collection(db, 'coaches', cDoc.id, 'activityPhotos'), limit(20))
+              );
+              photos = pSnap.docs.map((p) => {
+                const pd = p.data() as Record<string, unknown>;
+                return {
+                  id: String(pd.id || p.id),
+                  imageUrl: String(pd.imageUrl || ''),
+                  caption: String(pd.caption || ''),
+                  date: String(pd.date || ''),
+                };
+              });
+            } catch {
+              photos = [];
+            }
+            return docToCoach(cDoc.id, cDoc.data() as Record<string, unknown>, photos);
+          })
+        )
+          .then((loaded) => onUpdate({ coaches: sortCoaches(loaded) }))
+          .catch(() => onUpdate({ coaches: [] }));
+      },
+      () => {
+        onUpdate({ coaches: [] });
+      }
+    )
+  );
+
+  return () => {
+    unsubs.forEach((u) => u());
+  };
+}
+
+export async function syncPublicPlayerCount(knownCurrentCount?: number): Promise<number> {
   const countSnap = await getCountFromServer(collection(db, 'players'));
   const count = Math.max(0, Math.min(5000, countSnap.data().count));
+  if (typeof knownCurrentCount === 'number' && knownCurrentCount === count) {
+    return count;
+  }
   await setDoc(
     doc(db, 'clubSettings', 'main'),
     { playerCount: count, updatedAt: serverTimestamp() },
@@ -777,9 +854,8 @@ export async function seedFirestoreIfNeeded(): Promise<void> {
   const seedSnap = await getDoc(doc(db, 'appMeta', 'seed'));
   if (seedSnap.exists() && seedSnap.data()?.seeded === true) {
     const settingsSnap = await getDoc(doc(db, 'clubSettings', 'main')).catch(() => null);
-    if (settingsSnap?.exists() && typeof settingsSnap.data()?.playerCount !== 'number') {
-      await syncPublicPlayerCount().catch(() => {});
-    }
+    const currentCount = settingsSnap?.exists() ? settingsSnap.data()?.playerCount : undefined;
+    await syncPublicPlayerCount(typeof currentCount === 'number' ? currentCount : undefined).catch(() => {});
     return;
   }
 
@@ -790,9 +866,8 @@ export async function seedFirestoreIfNeeded(): Promise<void> {
   ]);
   if (existingSettings.exists() && !existingPlayers.empty) {
     await setDoc(doc(db, 'appMeta', 'seed'), { seeded: true, seededAt: serverTimestamp() });
-    if (typeof existingSettings.data()?.playerCount !== 'number') {
-      await syncPublicPlayerCount().catch(() => {});
-    }
+    const currentCount = existingSettings.data()?.playerCount;
+    await syncPublicPlayerCount(typeof currentCount === 'number' ? currentCount : undefined).catch(() => {});
     return;
   }
 

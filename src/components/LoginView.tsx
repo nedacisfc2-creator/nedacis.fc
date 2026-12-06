@@ -15,12 +15,12 @@ import { auth, googleProvider } from '../lib/firebase';
 import {
   claimInitialAdminPasscode,
   DEFAULT_CLUB_SETTINGS,
-  fetchPublicShowcase,
   getAdminPasscodeSetupState,
   isAdminUser,
   isGoogleVerifiedUser,
   loginWithCoachCodeDirect,
   loginWithNisnDirect,
+  subscribePublicShowcase,
   verifyAdminPasscode,
   type AdminPasscodeMode,
   type PublicShowcaseData,
@@ -73,9 +73,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchPublicShowcase()
-      .then(setShowcase)
-      .catch(() => {});
+    const unsub = subscribePublicShowcase((patch) => {
+      setShowcase((prev) => ({ ...prev, ...patch }));
+    });
+    return unsub;
   }, []);
 
   useEffect(() => {
