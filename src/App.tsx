@@ -249,8 +249,12 @@ function AppShell() {
     { id: 'attendance', label: 'Absensi', icon: <QrCode className="w-5 h-5" /> },
     { id: 'schedule', label: 'Jadwal', icon: <CalendarDays className="w-5 h-5" /> },
     { id: 'report', label: 'Raport', icon: <Award className="w-5 h-5" /> },
-    { id: 'idcard', label: 'Kartu ID', icon: <BadgeCheck className="w-5 h-5" /> },
-    { id: 'gallery', label: 'Galeri', icon: <Images className="w-5 h-5" /> },
+    ...(user.role === 'admin'
+      ? [
+          { id: 'idcard' as StaffTab, label: 'Kartu ID', icon: <BadgeCheck className="w-5 h-5" /> },
+          { id: 'gallery' as StaffTab, label: 'Galeri', icon: <Images className="w-5 h-5" /> },
+        ]
+      : []),
     { id: 'coaches', label: 'Biodata Pelatih', icon: <UserCheck className="w-5 h-5" /> },
     ...(user.role === 'admin' ? [{ id: 'admin' as StaffTab, label: 'Admin & Setting', icon: <Shield className="w-5 h-5" /> }] : []),
   ];
@@ -265,8 +269,12 @@ function AppShell() {
   const mobileStaffSecondary: Array<{ id: StaffTab; label: string; icon: React.ReactNode }> = [
     { id: 'fut', label: 'Analisis & Nilai FUT', icon: <Sliders className="w-5 h-5" /> },
     { id: 'report', label: 'Raport Pendidikan & PDF', icon: <Award className="w-5 h-5" /> },
-    { id: 'idcard', label: 'Generator Kartu ID Card', icon: <BadgeCheck className="w-5 h-5" /> },
-    { id: 'gallery', label: 'Galeri Kegiatan Tim', icon: <Images className="w-5 h-5" /> },
+    ...(user.role === 'admin'
+      ? [
+          { id: 'idcard' as StaffTab, label: 'Generator Kartu ID Card', icon: <BadgeCheck className="w-5 h-5" /> },
+          { id: 'gallery' as StaffTab, label: 'Galeri Kegiatan Tim', icon: <Images className="w-5 h-5" /> },
+        ]
+      : []),
     { id: 'coaches', label: 'Biodata & Profil Pelatih', icon: <UserCheck className="w-5 h-5" /> },
     ...(user.role === 'admin' ? [{ id: 'admin' as StaffTab, label: 'Panel Admin & Setting', icon: <Shield className="w-5 h-5" /> }] : []),
   ];

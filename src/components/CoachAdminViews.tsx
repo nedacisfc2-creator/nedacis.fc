@@ -980,7 +980,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   }
 
   // ==================== TAB: ID CARD GENERATOR ====================
-  if (tab === 'idcard') {
+  if (tab === 'idcard' && role === 'admin') {
     return (
       <IdCardGenerator
         players={visiblePlayers}
@@ -991,7 +991,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   }
 
   // ==================== TAB: GALLERY ====================
-  if (tab === 'gallery') {
+  if (tab === 'gallery' && role === 'admin') {
     return (
       <GalleryView
         items={gallery}
@@ -1023,7 +1023,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   }
 
   // ==================== TAB: OVERVIEW ====================
-  if (tab === 'overview') {
+  if (tab === 'overview' || (role === 'coach' && (tab === 'idcard' || tab === 'gallery'))) {
     const playerEvals = selectedPlayer
       ? evaluations.filter((e) => e.playerId === selectedPlayer.id)
       : [];
@@ -1061,14 +1061,16 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => onChangeTab('gallery')}
-                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap transition-colors"
-              >
-                <Images className="w-3.5 h-3.5" />
-                <span>Galeri</span>
-              </button>
+              {role === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => onChangeTab('gallery')}
+                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <Images className="w-3.5 h-3.5" />
+                  <span>Galeri</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onChangeTab('coaches')}
@@ -1100,15 +1102,15 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             <span>
               {isGkCoach ? (
                 <>
-                  <strong>Mode Pelatih Penjaga Gawang:</strong> Menampilkan pemain dengan posisi <strong>GK</strong> di seluruh dasbor, nilai FUT, absensi, ID Card, dan raport.
+                  <strong>Mode Pelatih Penjaga Gawang:</strong> Menampilkan pemain dengan posisi <strong>GK</strong> di seluruh dasbor, nilai FUT, absensi, dan raport.
                 </>
               ) : isPutriCoach ? (
                 <>
-                  <strong>Mode Pelatih Tim Putri:</strong> Menampilkan pemain kategori <strong>Putri</strong> di seluruh dasbor, nilai FUT, absensi, ID Card, dan raport.
+                  <strong>Mode Pelatih Tim Putri:</strong> Menampilkan pemain kategori <strong>Putri</strong> di seluruh dasbor, nilai FUT, absensi, dan raport.
                 </>
               ) : (
                 <>
-                  <strong>Mode Pelatih Tim Putra:</strong> Menampilkan pemain kategori <strong>Putra</strong> di seluruh dasbor, nilai FUT, absensi, ID Card, dan raport.
+                  <strong>Mode Pelatih Tim Putra:</strong> Menampilkan pemain kategori <strong>Putra</strong> di seluruh dasbor, nilai FUT, absensi, dan raport.
                 </>
               )}
             </span>
@@ -3408,7 +3410,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   <span>Manajemen Galeri Foto Kegiatan Tim</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Foto kegiatan tim futsal yang ditambahkan di sini akan tampil pada tombol Galeri di Halaman Login, Akun Siswa, dan Akun Pelatih
+                  Foto kegiatan tim futsal yang ditambahkan di sini akan tampil pada tombol Galeri di Halaman Login dan Akun Siswa
                 </p>
               </div>
               <button
