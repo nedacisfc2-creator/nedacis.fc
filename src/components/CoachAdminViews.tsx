@@ -104,7 +104,9 @@ import {
   sortCoaches,
 } from '../lib/coachOrder';
 import { calculateFutOvr, getFutAttributesForPosition } from '../lib/futAttributes';
+import { buildReportDescriptionTemplate, isAutoReportDescription } from '../lib/reportTemplates';
 import {
+  downloadCollectiveReportExcel,
   downloadCollectiveReportPdf,
   downloadImportTemplate,
   downloadPlayerReportPdf,
@@ -536,20 +538,18 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     const existing = reports.find((r) => r.semester === reportSemester && r.playerId === p.id);
     const att = getPlayerAttendancePct(p.id, reportSemester);
     const suggestedPredicate: GradePredicate =
-      att.pct >= 85 && p.ovr >= 78
+      att.pct > 90
         ? 'Sangat Baik (A)'
-        : att.pct >= 70
+        : att.pct > 80
           ? 'Baik (B)'
-          : att.pct >= 50
+          : att.pct >= 60
             ? 'Cukup (C)'
             : 'Kurang (D)';
     setEditingReportPlayerId(p.id);
     setRepPredicate(existing?.predicate || suggestedPredicate);
     setRepDescription(
       existing?.description ||
-        `Menunjukkan komitmen dan perkembangan teknik futsal yang ${
-          att.pct >= 85 ? 'sangat baik' : 'baik'
-        } pada posisi ${p.position} dengan tingkat kehadiran ${att.pct}% dan rating performa FUT ${p.ovr}.`
+        buildReportDescriptionTemplate(existing?.predicate || suggestedPredicate, clubSettings.schoolName)
     );
   };
 
@@ -586,7 +586,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         reports,
         schedules,
         attendance,
-        actorName
+        actorName,
+        clubSettings.schoolName
       );
       onFeedback(`${res.publishedCount} raport draft diterbitkan & notifikasi dikirim ke siswa.`);
     } catch (err) {
@@ -1988,11 +1989,34 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => downloadCollectiveReportPdf(reportSemester, visiblePlayers, reports, clubSettings)}
+              onClick={() =>
+                void downloadCollectiveReportPdf(reportSemester, visiblePlayers, reports, clubSettings, {
+                  coaches,
+                  coachSpecialty: role === 'coach' ? coachSpecialty : undefined,
+                  actorName,
+                  attendanceResolver: (pid) => getPlayerAttendancePct(pid, reportSemester),
+                })
+              }
               className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
             >
               <FileDown className="w-4 h-4" />
               <span>Rekap Kolektif (PDF)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                downloadCollectiveReportExcel(
+                  reportSemester,
+                  visiblePlayers,
+                  reports,
+                  clubSettings,
+                  (pid) => getPlayerAttendancePct(pid, reportSemester)
+                )
+              }
+              className="min-h-[42px] px-4 py-2 rounded-xl border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Rekap Kolektif (Excel)</span>
             </button>
           </div>
         </div>
@@ -2023,7 +2047,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     {rep && (
                       <button
                         type="button"
-                        onClick={() => downloadPlayerReportPdf(p, rep, clubSettings)}
+                        onClick={() => downloadPlayerReportPdf(p, rep, clubSettings, coaches)}
                         className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
                       >
                         <FileDown className="w-3.5 h-3.5" />
@@ -2053,7 +2077,15 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                         <label className="block text-xs font-semibold text-slate-700 mb-1">Predikat Nilai</label>
                         <select
                           value={repPredicate}
-                          onChange={(e) => setRepPredicate(e.target.value as GradePredicate)}
+                          onChange={(e) => {
+                            const nextPredicate = e.target.value as GradePredicate;
+                            setRepPredicate(nextPredicate);
+                            if (isAutoReportDescription(repDescription, clubSettings.schoolName)) {
+                              setRepDescription(
+                                buildReportDescriptionTemplate(nextPredicate, clubSettings.schoolName)
+                              );
+                            }
+                          }}
                           className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
                         >
                           <option value="Sangat Baik (A)">Sangat Baik (A)</option>
@@ -2067,7 +2099,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                           type="button"
                           onClick={() =>
                             setRepDescription(
-                              `Peserta didik aktif mengikuti ekstrakurikuler Futsal ${clubSettings.schoolName} dengan kehadiran ${att.pct}% (${att.present} dari ${att.total} sesi). Menguasai teknik dasar ${p.position} dengan baik serta meraih skor evaluasi performa FUT ${p.ovr}.`
+                              buildReportDescriptionTemplate(repPredicate, clubSettings.schoolName)
                             )
                           }
                           className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"

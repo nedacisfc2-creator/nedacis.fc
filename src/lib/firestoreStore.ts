@@ -24,6 +24,7 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { calculateFutOvr } from './futAttributes';
 import { inferCoachPriority, normalizeCoachSpecialty, sortCoaches } from './coachOrder';
+import { buildReportDescriptionTemplate } from './reportTemplates';
 import type {
   ActivityType,
   Announcement,
@@ -3044,7 +3045,8 @@ export async function publishAllDraftReports(
   existingReports: SemesterReport[],
   schedules: TrainingSchedule[],
   attendance: AttendanceRecord[],
-  coachName: string
+  coachName: string,
+  schoolName = 'SMP Negeri 2 Ciamis'
 ): Promise<{ publishedCount: number }> {
   const byPlayer = new Map(
     existingReports.filter((r) => r.semester === semester).map((r) => [r.playerId, r])
@@ -3062,14 +3064,16 @@ export async function publishAllDraftReports(
     const metrics = computeAttendanceMetrics(p.id, semester, schedules, attendance);
     const autoPredicate: GradePredicate =
       prev?.predicate ||
-      (p.ovr >= 82 && metrics.attendancePct >= 80
+      (metrics.attendancePct > 90
         ? 'Sangat Baik (A)'
-        : p.ovr >= 74 && metrics.attendancePct >= 70
+        : metrics.attendancePct > 80
           ? 'Baik (B)'
-          : 'Cukup (C)');
+          : metrics.attendancePct >= 60
+            ? 'Cukup (C)'
+            : 'Kurang (D)');
     const autoDesc =
       prev?.description ||
-      `${p.name} menunjukkan dedikasi latihan dengan OVR ${p.ovr} dan tingkat kehadiran ${metrics.attendancePct}% pada semester ${semester}.`;
+      buildReportDescriptionTemplate(autoPredicate, schoolName);
 
     batch.set(doc(db, 'semesterReports', id), {
       id,

@@ -222,7 +222,6 @@ function AppShell() {
     { id: 'attendance', label: 'Absensi', icon: <QrCode className="w-5 h-5" /> },
     { id: 'schedule', label: 'Jadwal', icon: <CalendarDays className="w-5 h-5" /> },
     { id: 'report', label: 'Raport', icon: <Award className="w-5 h-5" /> },
-    { id: 'idcard', label: 'ID Card', icon: <BadgeCheck className="w-5 h-5" /> },
     { id: 'gallery', label: 'Galeri', icon: <Images className="w-5 h-5" /> },
     { id: 'coaches', label: 'Biodata Pelatih', icon: <UserCheck className="w-5 h-5" /> },
   ];
@@ -235,7 +234,6 @@ function AppShell() {
   ];
 
   const mobilePlayerSecondary: Array<{ id: PlayerTab; label: string; icon: React.ReactNode }> = [
-    { id: 'idcard', label: 'Kartu ID Card Saya', icon: <BadgeCheck className="w-5 h-5" /> },
     { id: 'gallery', label: 'Galeri Kegiatan Tim', icon: <Images className="w-5 h-5" /> },
     { id: 'coaches', label: 'Biodata & Profil Pelatih', icon: <UserCheck className="w-5 h-5" /> },
   ];
