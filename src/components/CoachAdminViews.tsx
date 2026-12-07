@@ -347,6 +347,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const [importMode, setImportMode] = useState<PlayerImportMode>('add_only');
   const [confirmReplaceAll, setConfirmReplaceAll] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [adminPlayerSearch, setAdminPlayerSearch] = useState('');
+  const [adminPlayerGenderFilter, setAdminPlayerGenderFilter] = useState<'all' | PlayerGender>('all');
+  const [adminPlayerGradeFilter, setAdminPlayerGradeFilter] = useState<'all' | ClassGradeTier>('all');
+  const [adminPlayerClassFilter, setAdminPlayerClassFilter] = useState('all');
+  const [adminPlayerPosFilter, setAdminPlayerPosFilter] = useState<'all' | FutsalPosition>('all');
 
   const [coachName, setCoachName] = useState('');
   const [coachTitle, setCoachTitle] = useState('Pelatih Kepala');
@@ -906,6 +911,85 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       duplicateInFile,
     };
   }, [importPreview, existingNisnSet]);
+
+  const adminPlayerClassStats = useMemo(() => {
+    const classCounts = new Map<string, { className: string; grade: ClassGradeTier; total: number }>();
+    const gradeCounts: Record<ClassGradeTier, number> = { VII: 0, VIII: 0, IX: 0, Lainnya: 0 };
+
+    for (const p of players) {
+      const cls = (p.className || 'Belum Diisi').trim();
+      const grade = extractClassGrade(cls);
+      gradeCounts[grade]++;
+      const prev = classCounts.get(cls) || { className: cls, grade, total: 0 };
+      prev.total++;
+      classCounts.set(cls, prev);
+    }
+
+    const gradeOrder: Record<ClassGradeTier, number> = { VII: 1, VIII: 2, IX: 3, Lainnya: 4 };
+    const classes = Array.from(classCounts.values()).sort((a, b) => {
+      const gDiff = gradeOrder[a.grade] - gradeOrder[b.grade];
+      if (gDiff !== 0) return gDiff;
+      return a.className.localeCompare(b.className, 'id', { numeric: true });
+    });
+
+    return {
+      gradeCounts,
+      classes,
+      hasLainnya: gradeCounts.Lainnya > 0,
+    };
+  }, [players]);
+
+  const filteredAdminPlayers = useMemo(() => {
+    const q = adminPlayerSearch.trim().toLowerCase();
+    return players.filter((p) => {
+      if (adminPlayerGenderFilter !== 'all' && p.gender !== adminPlayerGenderFilter) {
+        return false;
+      }
+      if (adminPlayerGradeFilter !== 'all' && extractClassGrade(p.className || '') !== adminPlayerGradeFilter) {
+        return false;
+      }
+      if (adminPlayerClassFilter !== 'all' && (p.className || 'Belum Diisi').trim() !== adminPlayerClassFilter) {
+        return false;
+      }
+      if (adminPlayerPosFilter !== 'all' && p.position !== adminPlayerPosFilter) {
+        return false;
+      }
+      if (q) {
+        const jerseyText = `#${p.jerseyNumber}`;
+        const matches =
+          p.name.toLowerCase().includes(q) ||
+          p.nisn.toLowerCase().includes(q) ||
+          (p.className || '').toLowerCase().includes(q) ||
+          p.position.toLowerCase().includes(q) ||
+          String(p.jerseyNumber).includes(q) ||
+          jerseyText.includes(q);
+        if (!matches) return false;
+      }
+      return true;
+    });
+  }, [
+    players,
+    adminPlayerSearch,
+    adminPlayerGenderFilter,
+    adminPlayerGradeFilter,
+    adminPlayerClassFilter,
+    adminPlayerPosFilter,
+  ]);
+
+  const isAdminPlayerFiltered =
+    adminPlayerSearch.trim() !== '' ||
+    adminPlayerGenderFilter !== 'all' ||
+    adminPlayerGradeFilter !== 'all' ||
+    adminPlayerClassFilter !== 'all' ||
+    adminPlayerPosFilter !== 'all';
+
+  const resetAdminPlayerFilters = () => {
+    setAdminPlayerSearch('');
+    setAdminPlayerGenderFilter('all');
+    setAdminPlayerGradeFilter('all');
+    setAdminPlayerClassFilter('all');
+    setAdminPlayerPosFilter('all');
+  };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -3326,17 +3410,19 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               </label>
               <button
                 type="button"
-                onClick={() => exportPlayersToSpreadsheet(players, 'csv')}
-                className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                onClick={() => exportPlayersToSpreadsheet(filteredAdminPlayers, 'csv')}
+                disabled={filteredAdminPlayers.length === 0}
+                className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700"
               >
-                Ekspor CSV
+                {isAdminPlayerFiltered ? `Ekspor CSV (${filteredAdminPlayers.length})` : 'Ekspor CSV'}
               </button>
               <button
                 type="button"
-                onClick={() => exportPlayersToSpreadsheet(players, 'xlsx')}
-                className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                onClick={() => exportPlayersToSpreadsheet(filteredAdminPlayers, 'xlsx')}
+                disabled={filteredAdminPlayers.length === 0}
+                className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700"
               >
-                Ekspor Excel
+                {isAdminPlayerFiltered ? `Ekspor Excel (${filteredAdminPlayers.length})` : 'Ekspor Excel'}
               </button>
               <button
                 type="button"
@@ -3697,6 +3783,120 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             </form>
           )}
 
+          {/* Search & Multi-Filter Controls for Admin Player Table */}
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50/90 border border-slate-200 space-y-3">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5">
+              <div className="lg:col-span-5 relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={adminPlayerSearch}
+                  onChange={(e) => setAdminPlayerSearch(e.target.value)}
+                  placeholder="Cari nama, NISN, kelas, atau no. punggung..."
+                  aria-label="Cari data pemain"
+                  className="w-full min-h-[40px] pl-9 pr-8 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                />
+                {adminPlayerSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setAdminPlayerSearch('')}
+                    aria-label="Hapus pencarian pemain"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <select
+                  value={adminPlayerGenderFilter}
+                  onChange={(e) => setAdminPlayerGenderFilter(e.target.value as 'all' | PlayerGender)}
+                  aria-label="Filter tim putra atau putri"
+                  className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">Semua Tim</option>
+                  <option value="Putra">Tim Putra</option>
+                  <option value="Putri">Tim Putri</option>
+                </select>
+
+                <select
+                  value={adminPlayerGradeFilter}
+                  onChange={(e) => {
+                    const nextGrade = e.target.value as 'all' | ClassGradeTier;
+                    setAdminPlayerGradeFilter(nextGrade);
+                    if (
+                      nextGrade !== 'all' &&
+                      adminPlayerClassFilter !== 'all' &&
+                      extractClassGrade(adminPlayerClassFilter) !== nextGrade
+                    ) {
+                      setAdminPlayerClassFilter('all');
+                    }
+                  }}
+                  aria-label="Filter tingkat kelas pemain"
+                  className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">Semua Tingkat</option>
+                  <option value="VII">Kelas VII ({adminPlayerClassStats.gradeCounts.VII})</option>
+                  <option value="VIII">Kelas VIII ({adminPlayerClassStats.gradeCounts.VIII})</option>
+                  <option value="IX">Kelas IX ({adminPlayerClassStats.gradeCounts.IX})</option>
+                  {adminPlayerClassStats.hasLainnya && (
+                    <option value="Lainnya">Lainnya ({adminPlayerClassStats.gradeCounts.Lainnya})</option>
+                  )}
+                </select>
+
+                <select
+                  value={adminPlayerClassFilter}
+                  onChange={(e) => setAdminPlayerClassFilter(e.target.value)}
+                  aria-label="Filter kelas spesifik pemain"
+                  className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">Semua Kelas</option>
+                  {adminPlayerClassStats.classes
+                    .filter((c) => adminPlayerGradeFilter === 'all' || c.grade === adminPlayerGradeFilter)
+                    .map((cls) => (
+                      <option key={cls.className} value={cls.className}>
+                        Kelas {cls.className} ({cls.total})
+                      </option>
+                    ))}
+                </select>
+
+                <select
+                  value={adminPlayerPosFilter}
+                  onChange={(e) => setAdminPlayerPosFilter(e.target.value as 'all' | FutsalPosition)}
+                  aria-label="Filter posisi pemain"
+                  className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">Semua Posisi</option>
+                  <option value="GK">GK (Kiper)</option>
+                  <option value="ANC">ANC (Anchor)</option>
+                  <option value="FLK">FLK (Flank)</option>
+                  <option value="PIV">PIV (Pivot)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                <Filter className="w-3.5 h-3.5 text-slate-400" />
+                <span>
+                  Menampilkan <strong className="text-slate-900">{filteredAdminPlayers.length}</strong> dari{' '}
+                  {players.length} pemain
+                </span>
+              </div>
+              {isAdminPlayerFiltered && (
+                <button
+                  type="button"
+                  onClick={resetAdminPlayerFilters}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset Filter</span>
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Players Data Table */}
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
@@ -3712,78 +3912,99 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {players.map((p) => (
-                  <tr key={p.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums">{p.nisn}</td>
-                    <td className="px-4 py-3 font-semibold text-slate-900">
-                      <div className="flex items-center gap-2.5">
-                        {p.avatarUrl ? (
-                          <img
-                            src={p.avatarUrl}
-                            alt={p.name}
-                            referrerPolicy="no-referrer"
-                            className="w-9 h-9 rounded-lg object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
-                          />
-                        ) : (
-                          <div className="w-9 h-9 rounded-lg border border-slate-200 bg-slate-900 text-amber-300 font-display font-bold text-xs flex items-center justify-center shrink-0">
-                            {p.name
-                              .split(' ')
-                              .slice(0, 2)
-                              .map((n) => n[0])
-                              .join('')
-                              .toUpperCase()}
-                          </div>
-                        )}
-                        <div>
-                          {p.name} <span className="text-xs font-mono text-slate-400">#{p.jerseyNumber}</span>
-                        </div>
+                {filteredAdminPlayers.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center">
+                      <div className="text-sm font-semibold text-slate-700">
+                        {players.length === 0
+                          ? 'Belum ada data pemain terdaftar.'
+                          : 'Tidak ada pemain yang cocok dengan pencarian atau filter.'}
                       </div>
-                    </td>
-                    <td className="px-4 py-3 text-xs">
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-md font-semibold ${
-                          p.gender === 'Putri'
-                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                            : 'bg-sky-50 text-sky-700 border border-sky-200'
-                        }`}
-                      >
-                        {p.gender}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{p.className}</td>
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-slate-700">{p.position}</td>
-                    <td className="px-4 py-3 text-right font-mono font-bold text-slate-900 tabular-nums">{p.ovr}</td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1">
+                      {isAdminPlayerFiltered && (
                         <button
                           type="button"
-                          title={`Edit ${p.name}`}
-                          onClick={() => {
-                            setEditingPlayer(p);
-                            setPNisn(p.nisn);
-                            setPName(p.name);
-                            setPGender(p.gender === 'Putri' ? 'Putri' : 'Putra');
-                            setPClass(p.className);
-                            setPPos(p.position);
-                            setPJersey(p.jerseyNumber);
-                            setPAvatar(p.avatarUrl);
-                          }}
-                          className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600"
+                          onClick={resetAdminPlayerFilters}
+                          className="mt-3 min-h-[38px] px-4 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
                         >
-                          <Pencil className="w-4 h-4" />
+                          Tampilkan Semua Pemain
                         </button>
-                        <button
-                          type="button"
-                          title={`Hapus ${p.name}`}
-                          onClick={() => setConfirmDeletePlayer(p)}
-                          className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                      )}
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredAdminPlayers.map((p) => (
+                    <tr key={p.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums">{p.nisn}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-900">
+                        <div className="flex items-center gap-2.5">
+                          {p.avatarUrl ? (
+                            <img
+                              src={p.avatarUrl}
+                              alt={p.name}
+                              referrerPolicy="no-referrer"
+                              className="w-9 h-9 rounded-lg object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-9 h-9 rounded-lg border border-slate-200 bg-slate-900 text-amber-300 font-display font-bold text-xs flex items-center justify-center shrink-0">
+                              {p.name
+                                .split(' ')
+                                .slice(0, 2)
+                                .map((n) => n[0])
+                                .join('')
+                                .toUpperCase()}
+                            </div>
+                          )}
+                          <div>
+                            {p.name} <span className="text-xs font-mono text-slate-400">#{p.jerseyNumber}</span>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md font-semibold ${
+                            p.gender === 'Putri'
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : 'bg-sky-50 text-sky-700 border border-sky-200'
+                          }`}
+                        >
+                          {p.gender}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{p.className}</td>
+                      <td className="px-4 py-3 font-mono text-xs font-bold text-slate-700">{p.position}</td>
+                      <td className="px-4 py-3 text-right font-mono font-bold text-slate-900 tabular-nums">{p.ovr}</td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            title={`Edit ${p.name}`}
+                            onClick={() => {
+                              setEditingPlayer(p);
+                              setPNisn(p.nisn);
+                              setPName(p.name);
+                              setPGender(p.gender === 'Putri' ? 'Putri' : 'Putra');
+                              setPClass(p.className);
+                              setPPos(p.position);
+                              setPJersey(p.jerseyNumber);
+                              setPAvatar(p.avatarUrl);
+                            }}
+                            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            title={`Hapus ${p.name}`}
+                            onClick={() => setConfirmDeletePlayer(p)}
+                            className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
