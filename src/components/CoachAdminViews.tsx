@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   Award,
   BellRing,
+  Calendar,
   Camera,
   Copy,
   Database,
@@ -21,6 +22,7 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Send,
@@ -52,6 +54,7 @@ import type {
   GradePredicate,
   Player,
   PlayerGender,
+  ScheduleTargetGroup,
   SemesterReport,
   SkillEvaluation,
   TrainingProgram,
@@ -92,7 +95,9 @@ import {
   publishAllDraftReports,
   remindSchedule,
   reorderCoaches,
+  resetScheduleAttendance,
   restoreFirestoreBackup,
+  saveManualAttendanceBatch,
   saveSemesterReport,
   updateAdminPasscode,
   updateClubSettings,
@@ -107,9 +112,14 @@ import {
 import { auth } from '../lib/firebase';
 import { compressImageFileToDataUrl } from '../lib/imageUtils';
 import {
+  canInputReport,
+  canManageGkSchedules,
+  canManageTeamSchedules,
   coachSpecialtyLabel,
   inferCoachPriority,
+  isAssistantSpecialty,
   normalizeCoachSpecialty,
+  scheduleTargetLabel,
   sortCoaches,
 } from '../lib/coachOrder';
 import { calculateFutOvr, getFutAttributesForPosition } from '../lib/futAttributes';
@@ -174,6 +184,14 @@ function extractClassGrade(className: string): ClassGradeTier {
   return 'Lainnya';
 }
 
+function getTodayLocalIso(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   tab,
   onChangeTab,
@@ -198,14 +216,23 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 }) => {
   const sortedCoaches = useMemo(() => sortCoaches(coaches), [coaches]);
   const isGkCoach = role === 'coach' && coachSpecialty === 'gk';
-  const isPutriCoach = role === 'coach' && coachSpecialty === 'putri';
-  const isPutraCoach = role === 'coach' && coachSpecialty === 'putra';
+  const isPutriScope =
+    role === 'coach' && (coachSpecialty === 'putri' || coachSpecialty === 'asisten_putri');
+  const isPutraScope =
+    role === 'coach' && (coachSpecialty === 'putra' || coachSpecialty === 'asisten_putra');
+  const isAssistant = role === 'coach' && isAssistantSpecialty(coachSpecialty);
+  const allowReport = canInputReport(role, coachSpecialty);
+  const allowTeamSchedule = canManageTeamSchedules(role, coachSpecialty);
+  const allowGkSchedule = canManageGkSchedules(role, coachSpecialty);
+  const canManageThisSchedule = (s: TrainingSchedule) =>
+    allowTeamSchedule || (allowGkSchedule && s.targetGroup === 'gk');
+
   const visiblePlayers = useMemo(() => {
     if (isGkCoach) return players.filter((p) => p.position === 'GK');
-    if (isPutriCoach) return players.filter((p) => p.gender === 'Putri');
-    if (isPutraCoach) return players.filter((p) => p.gender !== 'Putri');
+    if (isPutriScope) return players.filter((p) => p.gender === 'Putri');
+    if (isPutraScope) return players.filter((p) => p.gender !== 'Putri');
     return players;
-  }, [players, isGkCoach, isPutriCoach, isPutraCoach]);
+  }, [players, isGkCoach, isPutriScope, isPutraScope]);
 
   const classBreakdown = useMemo(() => {
     const classCounts = new Map<string, { className: string; grade: ClassGradeTier; total: number; putra: number; putri: number }>();
@@ -259,14 +286,31 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const [selectedScheduleId, setSelectedScheduleId] = useState<string>(defaultSchedule?.id || '');
   const activeSchedule = schedules.find((s) => s.id === selectedScheduleId) || defaultSchedule;
   const [showCoachScanner, setShowCoachScanner] = useState(false);
+  const [sessionActionLoading, setSessionActionLoading] = useState<'activate' | 'close' | null>(null);
   const [attendanceSearch, setAttendanceSearch] = useState('');
   const [attendanceClassFilter, setAttendanceClassFilter] = useState('all');
+  const [manualAttendanceDate, setManualAttendanceDate] = useState<string>(
+    defaultSchedule?.date || getTodayLocalIso()
+  );
+  const [draftAttendance, setDraftAttendance] = useState<Record<string, AttendanceStatus>>({});
+  const [savingAttendance, setSavingAttendance] = useState(false);
+  const [confirmResetAttendance, setConfirmResetAttendance] = useState(false);
+  const [resettingAttendance, setResettingAttendance] = useState(false);
+
+  useEffect(() => {
+    setDraftAttendance({});
+    setConfirmResetAttendance(false);
+    setManualAttendanceDate(activeSchedule?.date || getTodayLocalIso());
+  }, [activeSchedule?.id, activeSchedule?.date]);
 
   // Schedule form states
   const [showScheduleForm, setShowScheduleForm] = useState(false);
   const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
   const [schTitle, setSchTitle] = useState('');
   const [schType, setSchType] = useState<ActivityType>('latihan_rutin');
+  const [schTargetGroup, setSchTargetGroup] = useState<ScheduleTargetGroup>(
+    isGkCoach ? 'gk' : isPutriScope ? 'putri' : isPutraScope ? 'putra' : 'all'
+  );
   const [schDate, setSchDate] = useState('2026-12-06');
   const [schStart, setSchStart] = useState('15:30');
   const [schEnd, setSchEnd] = useState('17:30');
@@ -350,9 +394,13 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const [galImageUrl, setGalImageUrl] = useState('');
   const [savingGallery, setSavingGallery] = useState(false);
 
-  // Admin Club & School Settings + Backup state
+  // Admin Club & School Settings + Pembina + Backup state
   const [adminSubTab, setAdminSubTab] = useState<'players' | 'coaches' | 'gallery' | 'settings'>('players');
   const [settingsForm, setSettingsForm] = useState<ClubSettings>(clubSettings);
+  const [advisorHistoryText, setAdvisorHistoryText] = useState(
+    (clubSettings.advisorHistory || []).join('\n')
+  );
+  const [savingPembina, setSavingPembina] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
 
@@ -365,6 +413,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   React.useEffect(() => {
     setSettingsForm(clubSettings);
+    setAdvisorHistoryText((clubSettings.advisorHistory || []).join('\n'));
   }, [clubSettings]);
 
   React.useEffect(() => {
@@ -472,40 +521,130 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   const handleActivateSession = async (scheduleId: string) => {
     const target = schedules.find((s) => s.id === scheduleId);
-    if (!target) return;
+    if (!target || sessionActionLoading) return;
+    if (!canManageThisSchedule(target)) {
+      onFeedback(
+        isGkCoach
+          ? 'Pelatih GK hanya dapat mengaktifkan barcode pada jadwal khusus Penjaga Gawang (GK).'
+          : 'Akun Asisten Pelatih tidak memiliki izin mengaktifkan sesi jadwal.',
+        true
+      );
+      return;
+    }
+    setSessionActionLoading('activate');
+    setSelectedScheduleId(scheduleId);
     try {
       await activateScheduleSession(target);
-      onFeedback('Sesi latihan diaktifkan! Barcode absensi kini muncul untuk seluruh siswa.');
+      onFeedback('Sesi latihan diaktifkan! Barcode absensi kini muncul untuk siswa terkait.');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal mengaktifkan sesi.', true);
+    } finally {
+      setSessionActionLoading(null);
     }
   };
 
   const handleCloseSession = async (scheduleId: string) => {
     const target = schedules.find((s) => s.id === scheduleId);
-    if (!target) return;
+    if (!target || sessionActionLoading) return;
+    if (!canManageThisSchedule(target)) {
+      onFeedback(
+        isGkCoach
+          ? 'Pelatih GK hanya dapat menutup sesi pada jadwal khusus Penjaga Gawang (GK).'
+          : 'Akun Asisten Pelatih tidak memiliki izin menutup sesi jadwal.',
+        true
+      );
+      return;
+    }
+    setSessionActionLoading('close');
+    setSelectedScheduleId(scheduleId);
     try {
       await closeScheduleSession(target, visiblePlayers, attendance, actorName);
       onFeedback('Sesi latihan ditutup & rekap absensi otomatis disimpan.');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menutup sesi.', true);
+    } finally {
+      setSessionActionLoading(null);
     }
   };
 
-  const handleMarkAttendance = async (playerId: string, status: AttendanceStatus) => {
+  const handleSelectDraftAttendance = (playerId: string, status: AttendanceStatus) => {
     if (!activeSchedule) return;
+    const savedRec = attendance.find((a) => a.scheduleId === activeSchedule.id && a.playerId === playerId);
+    setDraftAttendance((prev) => {
+      const next = { ...prev };
+      if (savedRec && savedRec.status === status) {
+        delete next[playerId];
+      } else {
+        next[playerId] = status;
+      }
+      return next;
+    });
+  };
+
+  const handleSaveManualAttendance = async () => {
+    if (!activeSchedule || savingAttendance) return;
+    const draftEntries = Object.entries(draftAttendance).map(([playerId, status]) => ({
+      playerId,
+      status,
+    }));
+
+    const visibleIdSet = new Set(visiblePlayers.map((p) => p.id));
+    const savedVisibleRecords = attendance.filter(
+      (a) => a.scheduleId === activeSchedule.id && visibleIdSet.has(a.playerId)
+    );
+
+    const entriesToSave =
+      draftEntries.length > 0
+        ? draftEntries
+        : savedVisibleRecords.map((r) => ({ playerId: r.playerId, status: r.status }));
+
+    if (entriesToSave.length === 0) {
+      onFeedback('Pilih status kehadiran siswa terlebih dahulu sebelum menyimpan.', true);
+      return;
+    }
+
+    setSavingAttendance(true);
     try {
-      await markAttendance({
+      await saveManualAttendanceBatch({
         scheduleId: activeSchedule.id,
-        playerId,
-        players,
-        status,
-        method: 'manual',
+        entries: entriesToSave,
+        attendanceDate: manualAttendanceDate,
         recordedBy: actorName,
       });
-      onFeedback('Status kehadiran diperbarui.');
+      setDraftAttendance({});
+      onFeedback(
+        `Absensi manual (${entriesToSave.length} siswa) tanggal ${manualAttendanceDate} berhasil disimpan.`
+      );
     } catch (err) {
-      onFeedback(err instanceof Error ? err.message : 'Gagal memperbarui absensi.', true);
+      onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan absensi manual.', true);
+    } finally {
+      setSavingAttendance(false);
+    }
+  };
+
+  const handleResetAttendance = async () => {
+    if (!activeSchedule || resettingAttendance) return;
+    const visibleIdSet = new Set(visiblePlayers.map((p) => p.id));
+    const savedIds = attendance
+      .filter((a) => a.scheduleId === activeSchedule.id && visibleIdSet.has(a.playerId))
+      .map((a) => a.id);
+
+    setDraftAttendance({});
+    if (savedIds.length === 0) {
+      setConfirmResetAttendance(false);
+      onFeedback('Pilihan absensi draft telah direset.');
+      return;
+    }
+
+    setResettingAttendance(true);
+    try {
+      await resetScheduleAttendance(savedIds);
+      setConfirmResetAttendance(false);
+      onFeedback(`Data absensi (${savedIds.length} catatan) pada sesi ini berhasil direset.`);
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal mereset data absensi.', true);
+    } finally {
+      setResettingAttendance(false);
     }
   };
 
@@ -521,6 +660,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         players,
         status: 'hadir',
         method: 'barcode_pelatih',
+        attendanceDate: manualAttendanceDate,
         recordedBy: actorName,
       });
       onFeedback('Absensi barcode siswa berhasil dicatat HADIR.');
@@ -531,6 +671,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   const handleSaveSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!allowTeamSchedule && !allowGkSchedule) {
+      onFeedback('Akun Asisten Pelatih hanya dapat melihat jadwal dan merancang program latihan.', true);
+      return;
+    }
+    const targetGroupToSave: ScheduleTargetGroup = isGkCoach ? 'gk' : schTargetGroup;
     try {
       if (editingScheduleId) {
         await updateSchedule(editingScheduleId, {
@@ -543,6 +688,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           coachName: actorName,
           notes: schNotes,
           status: 'diubah',
+          targetGroup: targetGroupToSave,
         });
         onFeedback('Jadwal diperbarui dan notifikasi perubahan terkirim.');
       } else {
@@ -556,6 +702,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           coachName: actorName,
           notes: schNotes,
           semester: currentSemester,
+          targetGroup: targetGroupToSave,
         });
         onFeedback('Jadwal latihan baru diterbitkan dan notifikasi dikirim ke tim.');
       }
@@ -1042,6 +1189,26 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     }
   };
 
+  const handleSavePembinaProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPembina(true);
+    try {
+      const advisorHistory = advisorHistoryText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await updateClubSettings({
+        ...settingsForm,
+        advisorHistory,
+      });
+      onFeedback('Biodata Pembina Ekstrakurikuler berhasil disimpan & disinkronkan ke PDF dan Halaman Biodata.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan biodata Pembina.', true);
+    } finally {
+      setSavingPembina(false);
+    }
+  };
+
   const handleUpdateAdminPasscode = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!auth.currentUser) return;
@@ -1078,6 +1245,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         clubSettings={clubSettings}
         currentSemester={currentSemester}
         actorName={actorName}
+        role={role}
+        coachSpecialty={coachSpecialty}
         onFeedback={onFeedback}
         onScheduleCreated={() => onChangeTab('schedule')}
       />
@@ -1201,21 +1370,26 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           </div>
         </div>
 
-        {role === 'coach' && (isGkCoach || isPutraCoach || isPutriCoach) && (
+        {role === 'coach' && (isGkCoach || isPutraScope || isPutriScope) && (
           <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-center gap-3 text-xs sm:text-sm text-amber-950 font-medium">
             <Shield className="w-5 h-5 text-amber-700 shrink-0" />
             <span>
               {isGkCoach ? (
                 <>
-                  <strong>Mode Pelatih Penjaga Gawang:</strong> Menampilkan pemain dengan posisi <strong>GK</strong> di seluruh dasbor, nilai FUT, absensi, dan raport.
+                  <strong>Mode Pelatih Penjaga Gawang (GK):</strong> Menampilkan pemain posisi <strong>GK</strong> pada dasbor, nilai FUT, absensi, serta jadwal &amp; program latihan khusus kiper. Input raport dilakukan oleh Pelatih Tim Putra/Putri.
                 </>
-              ) : isPutriCoach ? (
+              ) : isAssistant ? (
                 <>
-                  <strong>Mode Pelatih Tim Putri:</strong> Menampilkan pemain kategori <strong>Putri</strong> di seluruh dasbor, nilai FUT, absensi, dan raport.
+                  <strong>Mode {coachSpecialtyLabel(coachSpecialty)}:</strong> Menampilkan pemain kategori{' '}
+                  <strong>{isPutriScope ? 'Putri' : 'Putra'}</strong> untuk nilai FUT, absensi, dan penyusunan program latihan. Jadwal latihan dan raport dikelola oleh Pelatih Tim.
+                </>
+              ) : isPutriScope ? (
+                <>
+                  <strong>Mode Pelatih Tim Putri:</strong> Menampilkan pemain kategori <strong>Putri</strong> di seluruh dasbor, nilai FUT, absensi, jadwal, dan raport.
                 </>
               ) : (
                 <>
-                  <strong>Mode Pelatih Tim Putra:</strong> Menampilkan pemain kategori <strong>Putra</strong> di seluruh dasbor, nilai FUT, absensi, dan raport.
+                  <strong>Mode Pelatih Tim Putra:</strong> Menampilkan pemain kategori <strong>Putra</strong> di seluruh dasbor, nilai FUT, absensi, jadwal, dan raport.
                 </>
               )}
             </span>
@@ -1234,7 +1408,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 ? `${visiblePlayers.filter((p) => p.gender !== 'Putri').length} Putra · ${visiblePlayers.filter((p) => p.gender === 'Putri').length} Putri`
                 : isGkCoach
                   ? 'Total kiper (GK) terdaftar'
-                  : isPutriCoach
+                  : isPutriScope
                     ? 'Total kategori Putri'
                     : 'Total kategori Putra'}
             </div>
@@ -1273,7 +1447,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         <TeamAnalyticsSection
           players={visiblePlayers}
           isGkCoach={isGkCoach}
-          lockedTeam={isPutraCoach ? 'Putra' : isPutriCoach ? 'Putri' : undefined}
+          lockedTeam={isPutraScope ? 'Putra' : isPutriScope ? 'Putri' : undefined}
         />
 
         {/* Single-Screen Squad & FUT Inspector */}
@@ -1285,9 +1459,9 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 <h2 className="font-display font-bold text-base text-slate-900">
                   {isGkCoach
                     ? 'Daftar Penjaga Gawang (GK)'
-                    : isPutriCoach
+                    : isPutriScope
                       ? `Skuad Putri · ${clubSettings.teamName}`
-                      : isPutraCoach
+                      : isPutraScope
                         ? `Skuad Putra · ${clubSettings.teamName}`
                         : `Skuad ${clubSettings.teamName}`}
                 </h2>
@@ -1311,7 +1485,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 <div className="p-6 text-center text-xs text-slate-500">
                   {isGkCoach
                     ? 'Belum ada pemain berposisi GK terdaftar.'
-                    : isPutriCoach
+                    : isPutriScope
                       ? 'Belum ada pemain kategori Putri terdaftar.'
                       : 'Belum ada pemain kategori Putra terdaftar.'}
                 </div>
@@ -1607,6 +1781,12 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       ? attendance.filter((a) => a.scheduleId === activeSchedule.id)
       : [];
     const recordMap = new Map(sessionRecords.map((r) => [r.playerId, r]));
+    const pendingDraftCount = Object.keys(draftAttendance).length;
+    const visibleSavedCount = visiblePlayers.filter((vp) => recordMap.has(vp.id)).length;
+    const liveHadirCount = visiblePlayers.filter((vp) => {
+      const effectiveStatus = draftAttendance[vp.id] ?? recordMap.get(vp.id)?.status;
+      return effectiveStatus === 'hadir';
+    }).length;
     const normalizedAttQuery = attendanceSearch.trim().toLowerCase();
     const filteredAttendancePlayers = visiblePlayers.filter((p) => {
       if (attendanceClassFilter !== 'all' && (p.className || '').trim() !== attendanceClassFilter) {
@@ -1653,7 +1833,15 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
             {activeSchedule && (
               <div className="space-y-4 pt-2">
-                {activeSchedule.status === 'berlangsung' && activeSchedule.activeSessionToken ? (
+                {isAssistant ? (
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 font-medium">
+                    Mode Asisten Pelatih: Aktivasi/penutupan sesi barcode jadwal dikelola oleh Pelatih Tim. Anda dapat langsung melakukan scan barcode kartu siswa atau input Daftar Hadir Real-Time.
+                  </div>
+                ) : !canManageThisSchedule(activeSchedule) ? (
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 font-medium">
+                    Pelatih GK hanya dapat mengaktifkan/menutup sesi barcode pada jadwal khusus Penjaga Gawang (GK). Anda tetap dapat mencatat kehadiran kiper via scan kartu siswa atau daftar hadir manual.
+                  </div>
+                ) : activeSchedule.status === 'berlangsung' && activeSchedule.activeSessionToken ? (
                   <div className="p-4 rounded-2xl bg-slate-900 text-white flex flex-col items-center text-center">
                     <div className="text-xs font-semibold text-emerald-400 tracking-wider mb-3">
                       BARCODE SESI AKTIF (LIVE)
@@ -1675,21 +1863,31 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     </p>
                     <button
                       type="button"
+                      disabled={sessionActionLoading !== null}
                       onClick={() => handleCloseSession(activeSchedule.id)}
-                      className="mt-4 w-full min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold flex items-center justify-center gap-2"
+                      className="mt-4 w-full min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
                       <Square className="w-4 h-4" />
-                      <span>Tutup Sesi & Rekap Otomatis</span>
+                      <span>
+                        {sessionActionLoading === 'close'
+                          ? 'Menutup Sesi & Merekap...'
+                          : 'Tutup Sesi & Rekap Otomatis'}
+                      </span>
                     </button>
                   </div>
                 ) : (
                   <button
                     type="button"
+                    disabled={sessionActionLoading !== null}
                     onClick={() => handleActivateSession(activeSchedule.id)}
-                    className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                    className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <Play className="w-4 h-4" />
-                    <span>Aktifkan Sesi & Munculkan Barcode</span>
+                    <span>
+                      {sessionActionLoading === 'activate'
+                        ? 'Mengaktifkan Sesi...'
+                        : 'Aktifkan Sesi & Munculkan Barcode'}
+                    </span>
                   </button>
                 )}
 
@@ -1705,6 +1903,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 {showCoachScanner && (
                   <div className="pt-2 border-t border-slate-200">
                     <QrCameraScanner
+                      tall
                       onScan={handleCoachScanStudent}
                       placeholder="Scan QR Siswa atau ketik NISN"
                       submitLabel="Absen Hadir"
@@ -1716,7 +1915,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           </div>
 
           {/* Live Roster Attendance Checklist */}
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
             <div className="px-5 py-4 border-b border-slate-200 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1727,8 +1926,101 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     {activeSchedule ? `${activeSchedule.title} · ${activeSchedule.date}` : 'Pilih jadwal'}
                   </p>
                 </div>
-                <div className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
-                  Hadir: {sessionRecords.filter((r) => r.status === 'hadir' && visiblePlayers.some((vp) => vp.id === r.playerId)).length}/{visiblePlayers.length}
+                <div className="flex items-center gap-3">
+                  {pendingDraftCount > 0 && (
+                    <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                      {pendingDraftCount} belum disimpan
+                    </span>
+                  )}
+                  <div className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
+                    Hadir: {liveHadirCount}/{visiblePlayers.length}
+                  </div>
+                </div>
+              </div>
+
+              {/* Manual Attendance Date + Save & Reset Actions */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-end justify-between gap-3">
+                <div className="min-w-[170px] flex-1 sm:flex-initial">
+                  <label
+                    htmlFor="manual-att-date"
+                    className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 mb-1"
+                  >
+                    <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Tanggal Absen Manual</span>
+                  </label>
+                  <input
+                    id="manual-att-date"
+                    type="date"
+                    value={manualAttendanceDate}
+                    onChange={(e) => setManualAttendanceDate(e.target.value)}
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {!confirmResetAttendance ? (
+                    <button
+                      type="button"
+                      disabled={
+                        savingAttendance ||
+                        resettingAttendance ||
+                        (pendingDraftCount === 0 && visibleSavedCount === 0)
+                      }
+                      onClick={() => {
+                        if (visibleSavedCount === 0 && pendingDraftCount > 0) {
+                          setDraftAttendance({});
+                          onFeedback('Pilihan absensi draft telah direset.');
+                        } else {
+                          setConfirmResetAttendance(true);
+                        }
+                      }}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 disabled:opacity-50 text-rose-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Absen</span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg">
+                      <span className="text-[11px] font-semibold text-rose-800">Reset semua?</span>
+                      <button
+                        type="button"
+                        disabled={resettingAttendance}
+                        onClick={handleResetAttendance}
+                        className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        {resettingAttendance ? 'Mereset...' : 'Ya, Reset'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resettingAttendance}
+                        onClick={() => setConfirmResetAttendance(false)}
+                        className="px-2 py-1 rounded-md bg-white border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={
+                      savingAttendance ||
+                      resettingAttendance ||
+                      !activeSchedule ||
+                      (pendingDraftCount === 0 && visibleSavedCount === 0)
+                    }
+                    onClick={handleSaveManualAttendance}
+                    className="min-h-[38px] px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>
+                      {savingAttendance
+                        ? 'Menyimpan...'
+                        : pendingDraftCount > 0
+                          ? `Simpan Absen (${pendingDraftCount})`
+                          : 'Simpan Absen'}
+                    </span>
+                  </button>
                 </div>
               </div>
 
@@ -1791,7 +2083,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               )}
             </div>
 
-            <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
+            <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto flex-1">
               {filteredAttendancePlayers.length === 0 ? (
                 <div className="p-8 text-center space-y-2">
                   <div className="text-xs font-medium text-slate-500">
@@ -1813,25 +2105,45 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               ) : (
                 filteredAttendancePlayers.map((p) => {
                   const rec = recordMap.get(p.id);
+                  const draftStatus = draftAttendance[p.id];
+                  const effectiveStatus = draftStatus ?? rec?.status;
+                  const isDirty = Boolean(draftStatus && draftStatus !== rec?.status);
+                  const recordedDateLabel = rec?.recordedAt ? rec.recordedAt.slice(0, 10) : '';
                   return (
-                    <div key={p.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div
+                      key={p.id}
+                      className={`px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isDirty ? 'bg-amber-50/50' : ''
+                      }`}
+                    >
                       <div>
-                        <div className="font-semibold text-sm text-slate-900">{p.name}</div>
+                        <div className="font-semibold text-sm text-slate-900 flex items-center gap-2">
+                          <span>{p.name}</span>
+                          {isDirty && (
+                            <span className="text-[10px] font-semibold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+                              Draft
+                            </span>
+                          )}
+                        </div>
                         <div className="text-xs text-slate-500 font-mono tabular-nums">
                           {p.gender} · {p.nisn} · {p.className} ·{' '}
-                          {rec
-                            ? rec.method === 'barcode_siswa'
-                              ? 'Scan Mandiri'
-                              : rec.method === 'barcode_pelatih'
-                                ? 'Scan Pelatih'
-                                : 'Manual'
-                            : 'Belum Dicatat'}
+                          {isDirty
+                            ? `Manual (${manualAttendanceDate})`
+                            : rec
+                              ? `${
+                                  rec.method === 'barcode_siswa'
+                                    ? 'Scan Mandiri'
+                                    : rec.method === 'barcode_pelatih'
+                                      ? 'Scan Pelatih'
+                                      : 'Manual'
+                                }${recordedDateLabel ? ` · ${recordedDateLabel}` : ''}`
+                              : 'Belum Dicatat'}
                         </div>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         {(['hadir', 'izin', 'sakit', 'alpa'] as AttendanceStatus[]).map((st) => {
-                          const active = rec?.status === st;
+                          const active = effectiveStatus === st;
                           const activeClass =
                             st === 'hadir'
                               ? 'bg-emerald-600 text-white border-emerald-600'
@@ -1844,8 +2156,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                             <button
                               key={st}
                               type="button"
-                              onClick={() => handleMarkAttendance(p.id, st)}
-                              className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-semibold capitalize transition-colors ${
+                              onClick={() => handleSelectDraftAttendance(p.id, st)}
+                              className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-semibold capitalize transition-colors cursor-pointer ${
                                 active ? activeClass : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                               }`}
                             >
@@ -1859,6 +2171,33 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 })
               )}
             </div>
+
+            {pendingDraftCount > 0 && (
+              <div className="px-5 py-3 bg-emerald-50/80 border-t border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-emerald-900">
+                  {pendingDraftCount} perubahan absensi siap disimpan untuk tanggal {manualAttendanceDate}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingAttendance}
+                    onClick={() => setDraftAttendance({})}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                  >
+                    Batal Draft
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingAttendance}
+                    onClick={handleSaveManualAttendance}
+                    className="min-h-[36px] px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingAttendance ? 'Menyimpan...' : `Simpan Absen (${pendingDraftCount})`}</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1935,28 +2274,54 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   // ==================== TAB: SCHEDULE & ANNOUNCEMENTS ====================
   if (tab === 'schedule') {
+    const canAddSchedule = allowTeamSchedule || allowGkSchedule;
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Schedules Column */}
         <div className="lg:col-span-7 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display font-bold text-xl text-slate-900">Kelola Jadwal Latihan</h2>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingScheduleId(null);
-                setSchTitle('');
-                setSchNotes('');
-                setShowScheduleForm(!showScheduleForm);
-              }}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Tambah Jadwal</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display font-bold text-xl text-slate-900">
+              {canAddSchedule ? 'Kelola Jadwal Latihan' : 'Jadwal Latihan Tim'}
+            </h2>
+            {canAddSchedule && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingScheduleId(null);
+                  setSchTitle('');
+                  setSchNotes('');
+                  setSchTargetGroup(
+                    isGkCoach ? 'gk' : isPutriScope ? 'putri' : isPutraScope ? 'putra' : 'all'
+                  );
+                  setShowScheduleForm(!showScheduleForm);
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{isGkCoach ? 'Tambah Jadwal Khusus GK' : 'Tambah Jadwal'}</span>
+              </button>
+            )}
           </div>
 
-          {showScheduleForm && (
+          {isAssistant && (
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-center gap-3 text-xs text-amber-950 font-medium">
+              <Shield className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>
+                Mode Asisten Pelatih: Jadwal latihan dibuat dan diatur oleh Pelatih Tim Putra/Putri. Anda dapat melihat jadwal aktif serta menerbitkan pengumuman tim.
+              </span>
+            </div>
+          )}
+
+          {isGkCoach && (
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-center gap-3 text-xs text-amber-950 font-medium">
+              <Shield className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>
+                Mode Pelatih Penjaga Gawang (GK): Anda hanya dapat menjadwalkan, mengubah, atau menghapus sesi latihan khusus Penjaga Gawang (GK).
+              </span>
+            </div>
+          )}
+
+          {showScheduleForm && canAddSchedule && (
             <form onSubmit={handleSaveSchedule} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
               <h3 className="font-display font-bold text-base text-slate-900">
                 {editingScheduleId ? 'Edit & Kirim Perubahan Jadwal' : 'Buat Jadwal Latihan Baru'}
@@ -1967,7 +2332,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   required
                   value={schTitle}
                   onChange={(e) => setSchTitle(e.target.value)}
-                  placeholder="Judul kegiatan"
+                  placeholder={isGkCoach ? 'Judul sesi khusus Penjaga Gawang' : 'Judul kegiatan'}
                   className="sm:col-span-2 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 />
                 <select
@@ -1980,6 +2345,23 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   <option value="sparring">Sparring / Pertandingan</option>
                   <option value="tes_berkala">Tes Berkala</option>
                 </select>
+                {isGkCoach ? (
+                  <div className="min-h-[44px] px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-950 flex items-center">
+                    Sasaran: Khusus Penjaga Gawang (GK)
+                  </div>
+                ) : (
+                  <select
+                    value={schTargetGroup}
+                    onChange={(e) => setSchTargetGroup(e.target.value as ScheduleTargetGroup)}
+                    aria-label="Sasaran kelompok latihan"
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="all">Seluruh Tim (Putra & Putri)</option>
+                    <option value="putra">Khusus Tim Putra</option>
+                    <option value="putri">Khusus Tim Putri</option>
+                    <option value="gk">Khusus Penjaga Gawang (GK)</option>
+                  </select>
+                )}
                 <input
                   type="date"
                   required
@@ -1987,18 +2369,20 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   onChange={(e) => setSchDate(e.target.value)}
                   className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
                 />
-                <input
-                  type="time"
-                  value={schStart}
-                  onChange={(e) => setSchStart(e.target.value)}
-                  className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-                />
-                <input
-                  type="time"
-                  value={schEnd}
-                  onChange={(e) => setSchEnd(e.target.value)}
-                  className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="time"
+                    value={schStart}
+                    onChange={(e) => setSchStart(e.target.value)}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+                  />
+                  <input
+                    type="time"
+                    value={schEnd}
+                    onChange={(e) => setSchEnd(e.target.value)}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+                  />
+                </div>
                 <input
                   type="text"
                   value={schLocation}
@@ -2032,62 +2416,85 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             </form>
           )}
 
-          {schedules.map((s) => (
-            <div key={s.id} className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col gap-3">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="text-xs text-slate-500 font-mono">
-                    {s.date} · {s.startTime}–{s.endTime} · {s.status.toUpperCase()}
+          {schedules.map((s) => {
+            const canEditThis = canManageThisSchedule(s);
+            return (
+              <div key={s.id} className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col gap-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-xs text-slate-500 font-mono flex flex-wrap items-center gap-2">
+                      <span>
+                        {s.date} · {s.startTime}–{s.endTime} · {s.status.toUpperCase()}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md font-sans text-[10px] font-bold uppercase tracking-wider ${
+                          s.targetGroup === 'gk'
+                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                            : s.targetGroup === 'putri'
+                              ? 'bg-rose-100 text-rose-900 border border-rose-300'
+                              : s.targetGroup === 'putra'
+                                ? 'bg-sky-100 text-sky-900 border border-sky-300'
+                                : 'bg-slate-100 text-slate-700 border border-slate-200'
+                        }`}
+                      >
+                        {scheduleTargetLabel(s.targetGroup)}
+                      </span>
+                    </div>
+                    <h3 className="font-display font-bold text-base text-slate-900 mt-1">{s.title}</h3>
+                    <div className="text-xs text-slate-600 mt-1">
+                      {s.location} · {s.coachName}
+                    </div>
                   </div>
-                  <h3 className="font-display font-bold text-base text-slate-900 mt-0.5">{s.title}</h3>
-                  <div className="text-xs text-slate-600 mt-1">{s.location}</div>
+                  {canEditThis && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        title="Kirim Pengingat Dini"
+                        onClick={async () => {
+                          await remindSchedule(s);
+                          onFeedback(`Notifikasi pengingat dini dikirim untuk "${s.title}".`);
+                        }}
+                        className="p-2 rounded-lg border border-slate-200 hover:bg-amber-50 text-amber-700"
+                      >
+                        <BellRing className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Edit Jadwal"
+                        onClick={() => {
+                          setEditingScheduleId(s.id);
+                          setSchTitle(s.title);
+                          setSchType(s.activityType);
+                          setSchTargetGroup(isGkCoach ? 'gk' : s.targetGroup || 'all');
+                          setSchDate(s.date);
+                          setSchStart(s.startTime);
+                          setSchEnd(s.endTime);
+                          setSchLocation(s.location);
+                          setSchNotes(s.notes);
+                          setShowScheduleForm(true);
+                        }}
+                        className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Hapus Jadwal"
+                        onClick={async () => {
+                          await deleteSchedule(s.id);
+                          onFeedback('Jadwal dihapus.');
+                        }}
+                        className="p-2 rounded-lg border border-slate-200 hover:bg-rose-50 text-rose-600"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    title="Kirim Pengingat Dini"
-                    onClick={async () => {
-                      await remindSchedule(s);
-                      onFeedback(`Notifikasi pengingat dini dikirim untuk "${s.title}".`);
-                    }}
-                    className="p-2 rounded-lg border border-slate-200 hover:bg-amber-50 text-amber-700"
-                  >
-                    <BellRing className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Edit Jadwal"
-                    onClick={() => {
-                      setEditingScheduleId(s.id);
-                      setSchTitle(s.title);
-                      setSchType(s.activityType);
-                      setSchDate(s.date);
-                      setSchStart(s.startTime);
-                      setSchEnd(s.endTime);
-                      setSchLocation(s.location);
-                      setSchNotes(s.notes);
-                      setShowScheduleForm(true);
-                    }}
-                    className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700"
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Hapus Jadwal"
-                    onClick={async () => {
-                      await deleteSchedule(s.id);
-                      onFeedback('Jadwal dihapus.');
-                    }}
-                    className="p-2 rounded-lg border border-slate-200 hover:bg-rose-50 text-rose-600"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+                {s.notes && <p className="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-lg">{s.notes}</p>}
               </div>
-              {s.notes && <p className="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-lg">{s.notes}</p>}
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Announcements Column */}
@@ -2169,7 +2576,21 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   }
 
   // ==================== TAB: SEMESTER REPORTS & PDF ====================
-  if (tab === 'report') {
+  if (tab === 'report' && !allowReport) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+        <Shield className="w-10 h-10 text-amber-600 mx-auto" />
+        <h2 className="font-display font-bold text-lg text-slate-900">
+          Akses Raport Dibatasi
+        </h2>
+        <p className="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto">
+          Pengisian, finalisasi, dan pengelolaan nilai raport ekstrakurikuler hanya dapat dilakukan oleh Pelatih Tim Putra, Pelatih Tim Putri, atau Administrator.
+        </p>
+      </div>
+    );
+  }
+
+  if (tab === 'report' && allowReport) {
     const semesterReportsMap = new Map(
       reports.filter((r) => r.semester === reportSemester).map((r) => [r.playerId, r])
     );
@@ -2476,7 +2897,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               adminSubTab === 'coaches' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            Akun, Role & Biodata Pelatih
+            Pelatih, Pembina &amp; Role
           </button>
           <button
             type="button"
@@ -2679,6 +3100,16 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 />
               </div>
               <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">NIP Pembina Ekstrakurikuler</label>
+                <input
+                  type="text"
+                  value={settingsForm.advisorNip || ''}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, advisorNip: e.target.value })}
+                  placeholder="NIP. 19890526 202221 1 006"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+                />
+              </div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Titel Jabatan Penandatangan Raport</label>
                 <input
                   type="text"
@@ -3419,17 +3850,154 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         </div>
         )}
 
-        {/* Coach Account, Role & Biodata Management */}
+        {/* Coach & Pembina Account, Role & Biodata Management */}
         {adminSubTab === 'coaches' && (
+        <div className="space-y-6">
+        {/* Biodata Pembina Ekstrakurikuler Editor */}
+        <form onSubmit={handleSavePembinaProfile} className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+            <div>
+              <h2 className="font-display font-bold text-xl text-slate-900 flex items-center gap-2">
+                <Award className="w-5 h-5 text-emerald-600" />
+                <span>Biodata Pembina Ekstrakurikuler</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Profil Pembina tampil di halaman publik &amp; internal Biodata Pembina dan otomatis digunakan pada tanda tangan PDF Raport.
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={savingPembina}
+              className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 shrink-0"
+            >
+              <Save className="w-4 h-4" />
+              <span>{savingPembina ? 'Menyimpan...' : 'Simpan Biodata Pembina'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap &amp; Gelar Pembina</label>
+              <input
+                type="text"
+                required
+                value={settingsForm.advisorName}
+                onChange={(e) => setSettingsForm((prev) => ({ ...prev, advisorName: e.target.value }))}
+                placeholder="Galih Cipta Setia, S.Pd."
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">NIP / ID Pegawai Pembina</label>
+              <input
+                type="text"
+                value={settingsForm.advisorNip || ''}
+                onChange={(e) => setSettingsForm((prev) => ({ ...prev, advisorNip: e.target.value }))}
+                placeholder="NIP. 19890526 202221 1 006"
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Jabatan Pembina</label>
+              <input
+                type="text"
+                value={settingsForm.advisorTitle || ''}
+                onChange={(e) => setSettingsForm((prev) => ({ ...prev, advisorTitle: e.target.value }))}
+                placeholder="Pembina Ekstrakurikuler Futsal"
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-4">
+            <img
+              src={
+                settingsForm.advisorPhotoUrl ||
+                '/src/assets/images/coach_avatar_default_1796372632400.jpg'
+              }
+              alt="Foto Pembina"
+              referrerPolicy="no-referrer"
+              className="w-20 h-20 rounded-2xl object-cover object-top border border-slate-200 bg-slate-900 shrink-0"
+            />
+            <div className="flex-1 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Unggah Foto Pembina</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      resizeImageFile(file, 480, 0.86, (dataUrl) => {
+                        setSettingsForm((prev) => ({ ...prev, advisorPhotoUrl: dataUrl }));
+                        onFeedback('Foto Pembina siap disimpan. Klik Simpan Biodata Pembina.');
+                      });
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                {settingsForm.advisorPhotoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setSettingsForm((prev) => ({ ...prev, advisorPhotoUrl: '' }))}
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                  >
+                    Reset Foto
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                value={settingsForm.advisorPhotoUrl?.startsWith('data:') ? '' : (settingsForm.advisorPhotoUrl || '')}
+                onChange={(e) => setSettingsForm((prev) => ({ ...prev, advisorPhotoUrl: e.target.value }))}
+                placeholder={
+                  settingsForm.advisorPhotoUrl?.startsWith('data:')
+                    ? 'Menggunakan foto Pembina unggahan'
+                    : 'Atau masukkan URL foto Pembina (https://...)'
+                }
+                className="w-full min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Biodata Singkat Pembina</label>
+              <textarea
+                rows={3}
+                value={settingsForm.advisorBio || ''}
+                onChange={(e) => setSettingsForm((prev) => ({ ...prev, advisorBio: e.target.value }))}
+                placeholder="Profil singkat, tugas pembinaan karakter, dan pengabdian di sekolah..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Riwayat Pembinaan &amp; Tugas (satu poin per baris)
+              </label>
+              <textarea
+                rows={3}
+                value={advisorHistoryText}
+                onChange={(e) => setAdvisorHistoryText(e.target.value)}
+                placeholder={'2022–Sekarang · Pembina Ekstrakurikuler Futsal SMPN 2 Ciamis\n2023–2025 · Koordinator Lomba Olahraga Pelajar'}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+          </div>
+        </form>
+
         <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="font-display font-bold text-xl text-slate-900 flex items-center gap-2">
                 <KeyRound className="w-5 h-5 text-amber-600" />
-                <span>Manajemen Akun, Role, Urutan & Biodata Pelatih</span>
+                <span>Manajemen Akun, Role, Urutan &amp; Biodata Pelatih</span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Urutan bawaan Biodata Pelatih: 1. Pelatih Kepala → 2. Asisten Pelatih → 3. Pelatih Penjaga Gawang. Gunakan tombol ↑ / ↓ atau isi nomor urutan untuk mengatur posisi tampil.
+                Nama Pelatih Tim Putra &amp; Pelatih Tim Putri di bawah ini otomatis dipakai pada tanda tangan PDF Raport. Asisten Pelatih hanya dapat merancang program latihan (tanpa input raport &amp; jadwal), sedangkan Pelatih GK khusus melatih dan menjadwalkan sesi kiper.
               </p>
             </div>
           </div>
@@ -3456,9 +4024,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               aria-label="Role Akun Pelatih"
               className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-medium bg-white"
             >
-              <option value="putra">Tim Putra</option>
-              <option value="putri">Tim Putri</option>
-              <option value="gk">Pelatih Penjaga Gawang</option>
+              <option value="putra">Pelatih Tim Putra</option>
+              <option value="putri">Pelatih Tim Putri</option>
+              <option value="asisten_putra">Asisten Pelatih Putra</option>
+              <option value="asisten_putri">Asisten Pelatih Putri</option>
+              <option value="gk">Pelatih Penjaga Gawang (GK)</option>
             </select>
             <input
               type="number"
@@ -3573,17 +4143,19 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Role Akun Pelatih</label>
-                  <select
-                    value={coachBioForm.specialty}
-                    onChange={(e) =>
-                      setCoachBioForm((prev) => ({ ...prev, specialty: e.target.value as CoachSpecialty }))
-                    }
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium"
-                  >
-                    <option value="putra">Tim Putra</option>
-                    <option value="putri">Tim Putri</option>
-                    <option value="gk">Pelatih Penjaga Gawang</option>
-                  </select>
+                    <select
+                      value={coachBioForm.specialty}
+                      onChange={(e) =>
+                        setCoachBioForm((prev) => ({ ...prev, specialty: e.target.value as CoachSpecialty }))
+                      }
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium"
+                    >
+                      <option value="putra">Pelatih Tim Putra</option>
+                      <option value="putri">Pelatih Tim Putri</option>
+                      <option value="asisten_putra">Asisten Pelatih Putra</option>
+                      <option value="asisten_putri">Asisten Pelatih Putri</option>
+                      <option value="gk">Pelatih Penjaga Gawang (GK)</option>
+                    </select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Urutan Tampil (1 = Teratas)</label>
@@ -3838,7 +4410,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                               ? 'bg-amber-100 text-amber-900 border border-amber-300'
                               : c.specialty === 'putri'
                                 ? 'bg-rose-100 text-rose-900 border border-rose-300'
-                                : 'bg-sky-100 text-sky-900 border border-sky-300'
+                                : c.specialty === 'asisten_putri'
+                                  ? 'bg-pink-50 text-pink-900 border border-pink-300'
+                                  : c.specialty === 'asisten_putra'
+                                    ? 'bg-cyan-50 text-cyan-900 border border-cyan-300'
+                                    : 'bg-sky-100 text-sky-900 border border-sky-300'
                           }`}
                         >
                           {coachSpecialtyLabel(c.specialty)}
@@ -3871,9 +4447,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                       }}
                       className="min-h-[36px] px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-950"
                     >
-                      <option value="putra">Tim Putra</option>
-                      <option value="putri">Tim Putri</option>
-                      <option value="gk">Pelatih Penjaga Gawang</option>
+                      <option value="putra">Pelatih Tim Putra</option>
+                      <option value="putri">Pelatih Tim Putri</option>
+                      <option value="asisten_putra">Asisten Pelatih Putra</option>
+                      <option value="asisten_putri">Asisten Pelatih Putri</option>
+                      <option value="gk">Pelatih Penjaga Gawang (GK)</option>
                     </select>
                     <button
                       type="button"
@@ -3900,6 +4478,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               ))
             )}
           </div>
+        </div>
         </div>
         )}
 

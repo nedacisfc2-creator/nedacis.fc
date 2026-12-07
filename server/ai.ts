@@ -28,6 +28,7 @@ export interface GenerateProgramInput {
   level: 'Dasar' | 'Menengah' | 'Kompetitif';
   durationMinutes: number;
   specialNotes: string;
+  targetFocus?: 'all' | 'putra' | 'putri' | 'gk';
   players: Player[];
   recentPrograms: TrainingProgram[];
   recentEvaluations: SkillEvaluation[];
@@ -55,9 +56,12 @@ export async function generateProgressiveTrainingProgram(
   input: GenerateProgramInput
 ): Promise<GeneratedProgramDraft> {
   const ai = getAiClient();
+  const isGk = input.targetFocus === 'gk';
 
-  // Compute squad averages & lowest attributes so AI acts like a pro futsal director
-  const activePlayers = input.players.filter((p) => p.status === 'aktif');
+  const scopedPlayers = isGk
+    ? input.players.filter((p) => p.status === 'aktif' && p.position === 'GK')
+    : input.players.filter((p) => p.status === 'aktif');
+  const activePlayers = scopedPlayers.length > 0 ? scopedPlayers : input.players.filter((p) => p.status === 'aktif');
   const count = Math.max(1, activePlayers.length);
   const avg = activePlayers.reduce(
     (acc, p) => ({
@@ -72,24 +76,44 @@ export async function generateProgressiveTrainingProgram(
     { ovr: 0, pac: 0, sho: 0, pas: 0, dri: 0, def: 0, phy: 0 }
   );
 
-  const squadSummary = {
-    jumlahPemainAktif: activePlayers.length,
-    rataRataOvr: Math.round(avg.ovr / count),
-    rataRataAtribut: {
-      PAC: Math.round(avg.pac / count),
-      SHO: Math.round(avg.sho / count),
-      PAS: Math.round(avg.pas / count),
-      DRI: Math.round(avg.dri / count),
-      DEF: Math.round(avg.def / count),
-      PHY: Math.round(avg.phy / count),
-    },
-    komposisiPosisi: {
-      GK: activePlayers.filter((p) => p.position === 'GK').length,
-      ANC: activePlayers.filter((p) => p.position === 'ANC').length,
-      FLK: activePlayers.filter((p) => p.position === 'FLK').length,
-      PIV: activePlayers.filter((p) => p.position === 'PIV').length,
-    },
-  };
+  const squadSummary = isGk
+    ? {
+        kelompokSasaran: 'Khusus Penjaga Gawang (GK)',
+        jumlahKiperAktif: activePlayers.length,
+        rataRataOvr: Math.round(avg.ovr / count),
+        rataRataAtributKiper: {
+          DIV: Math.round(avg.pac / count),
+          HAN: Math.round(avg.sho / count),
+          KIC: Math.round(avg.pas / count),
+          REF: Math.round(avg.dri / count),
+          SPD: Math.round(avg.def / count),
+          POS: Math.round(avg.phy / count),
+        },
+      }
+    : {
+        kelompokSasaran:
+          input.targetFocus === 'putra'
+            ? 'Tim Putra'
+            : input.targetFocus === 'putri'
+              ? 'Tim Putri'
+              : 'Seluruh Skuad Futsal',
+        jumlahPemainAktif: activePlayers.length,
+        rataRataOvr: Math.round(avg.ovr / count),
+        rataRataAtribut: {
+          PAC: Math.round(avg.pac / count),
+          SHO: Math.round(avg.sho / count),
+          PAS: Math.round(avg.pas / count),
+          DRI: Math.round(avg.dri / count),
+          DEF: Math.round(avg.def / count),
+          PHY: Math.round(avg.phy / count),
+        },
+        komposisiPosisi: {
+          GK: activePlayers.filter((p) => p.position === 'GK').length,
+          ANC: activePlayers.filter((p) => p.position === 'ANC').length,
+          FLK: activePlayers.filter((p) => p.position === 'FLK').length,
+          PIV: activePlayers.filter((p) => p.position === 'PIV').length,
+        },
+      };
 
   const recentProgramSummary = input.recentPrograms.slice(0, 5).map((pr) => ({
     judul: pr.title,
@@ -104,26 +128,35 @@ export async function generateProgressiveTrainingProgram(
     catatan: e.notes,
   }));
 
-  const systemInstruction =
-    'Anda adalah Direktur Teknik & Pelatih Kepala Futsal Profesional (AFC Futsal Level 2) untuk tim pelajar tingkat SMP. ' +
-    'Tugas Anda menyusun program latihan futsal yang terstruktur, berkelanjutan (periodisasi progresif dari sesi sebelumnya), aman untuk usia SMP (12-15 tahun), serta langsung dapat dijadikan panduan sesi latihan rutin dan berkala. ' +
-    'Gunakan terminologi futsal profesional yang jelas dalam Bahasa Indonesia (seperti Rondo, 1-2-1 Diamond, 2-2 Box, Sole Control, First-Touch, Second Post, Delay & Cover, Small-Sided Game). ' +
-    'Pastikan total durasi seluruh fase drill mendekati durasi sesi yang diminta.';
+  const systemInstruction = isGk
+    ? 'Anda adalah Pelatih Khusus Penjaga Gawang Futsal Profesional (AFC Futsal Goalkeeping Specialist) untuk tim pelajar tingkat SMP. ' +
+      'Tugas Anda menyusun program latihan KHUSUS PENJAGA GAWANG (GK) yang terstruktur, progresif, aman untuk usia SMP (12-15 tahun), serta langsung dapat digunakan sebagai sesi latihan kiper. ' +
+      'Gunakan terminologi kiper futsal profesional dalam Bahasa Indonesia (seperti Split Save, Block Kaki/X-Block, Handling W-Grip & Scoop, Parrying & Rebound Recovery, Angle Closing/Cutting Angle, 1v1 Block, Quick Throw & Drop-Kick Distribution, Footwork Ladder & Sweeper-Keeper Build-up). ' +
+      'Seluruh 5 fase drill harus berfokus murni pada kiper dan komunikasi lini belakang. Pastikan total durasi seluruh fase drill mendekati durasi sesi yang diminta.'
+    : 'Anda adalah Direktur Teknik & Pelatih Kepala Futsal Profesional (AFC Futsal Level 2) untuk tim pelajar tingkat SMP. ' +
+      'Tugas Anda menyusun program latihan futsal yang terstruktur, berkelanjutan (periodisasi progresif dari sesi sebelumnya), aman untuk usia SMP (12-15 tahun), serta langsung dapat dijadikan panduan sesi latihan rutin dan berkala. ' +
+      'Gunakan terminologi futsal profesional yang jelas dalam Bahasa Indonesia (seperti Rondo, 1-2-1 Diamond, 2-2 Box, Sole Control, First-Touch, Second Post, Delay & Cover, Small-Sided Game). ' +
+      'Pastikan total durasi seluruh fase drill mendekati durasi sesi yang diminta.';
 
   const prompt = `
-Susun 1 program latihan futsal berkelanjutan berikutnya untuk tim "${input.teamName}" (${input.schoolName}).
+Susun 1 program latihan ${isGk ? 'KHUSUS PENJAGA GAWANG (GK)' : 'futsal'} berkelanjutan berikutnya untuk tim "${input.teamName}" (${input.schoolName}).
 
-Data Skuad Saat Ini (dari Kartu FUT Real-Time):
+Data ${isGk ? 'Penjaga Gawang' : 'Skuad'} Saat Ini (dari Kartu FUT Real-Time):
 ${JSON.stringify(squadSummary, null, 2)}
 
 Riwayat Program Latihan Sebelumnya (agar materi berkesinambungan dan tidak mengulang persis):
 ${JSON.stringify(recentProgramSummary, null, 2)}
 
-Catatan Evaluasi Terakhir Pelatih:
+Catat Evaluasi Terakhir Pelatih:
 ${JSON.stringify(recentEvalNotes, null, 2)}
 
 Permintaan Pelatih untuk Sesi Ini:
-- Fokus Utama: ${input.focusGoal || 'Tingkatkan atribut terendah tim secara progresif'}
+- Fokus Utama: ${
+    input.focusGoal ||
+    (isGk
+      ? 'Tingkatkan refleks, positioning, 1v1 block, dan distribusi bola penjaga gawang secara progresif'
+      : 'Tingkatkan atribut terendah tim secara progresif')
+  }
 - Level Intensitas: ${input.level}
 - Total Durasi Sesi: ${input.durationMinutes} menit
 - Kebutuhan Khusus: ${input.specialNotes || 'Tidak ada catatan tambahan'}
@@ -145,7 +178,9 @@ Hasilkan program latihan lengkap dengan 5 fase berurutan: Pemanasan, Inti Teknik
           targetAttributes: {
             type: Type.ARRAY,
             items: { type: Type.STRING },
-            description: 'Pilih 2-3 atribut FUT target dari PAC, SHO, PAS, DRI, DEF, PHY',
+            description: isGk
+              ? 'Pilih 2-3 atribut FUT Kiper target dari DIV, HAN, KIC, REF, SPD, POS'
+              : 'Pilih 2-3 atribut FUT target dari PAC, SHO, PAS, DRI, DEF, PHY',
           },
           level: { type: Type.STRING, description: 'Dasar, Menengah, atau Kompetitif' },
           durationMinutes: { type: Type.INTEGER, description: 'Total durasi latihan dalam menit' },
@@ -194,11 +229,15 @@ Hasilkan program latihan lengkap dengan 5 fase berurutan: Pemanasan, Inti Teknik
   }
 
   const parsed = JSON.parse(text) as GeneratedProgramDraft;
+  const fallbackAttrs = isGk ? ['REF', 'POS'] : ['PAS', 'DRI'];
   return {
     ...parsed,
     level: ['Dasar', 'Menengah', 'Kompetitif'].includes(parsed.level) ? parsed.level : input.level,
     durationMinutes: Number(parsed.durationMinutes) || input.durationMinutes,
-    targetAttributes: Array.isArray(parsed.targetAttributes) ? parsed.targetAttributes.slice(0, 3) : ['PAS', 'DRI'],
+    targetAttributes:
+      Array.isArray(parsed.targetAttributes) && parsed.targetAttributes.length > 0
+        ? parsed.targetAttributes.slice(0, 3)
+        : fallbackAttrs,
     drills: Array.isArray(parsed.drills) ? parsed.drills : [],
   };
 }

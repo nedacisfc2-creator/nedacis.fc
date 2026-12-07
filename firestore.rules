@@ -108,7 +108,7 @@ service cloud.firestore {
         && (!('playerId' in data) || (data.playerId is string && data.playerId.size() <= 128))
         && (!('nisn' in data) || (data.nisn is string && data.nisn.size() <= 30))
         && (!('coachId' in data) || (data.coachId is string && data.coachId.size() <= 128))
-        && (!('coachSpecialty' in data) || data.coachSpecialty in ['putra', 'putri', 'gk', 'all'])
+        && (!('coachSpecialty' in data) || data.coachSpecialty in ['putra', 'putri', 'asisten_putra', 'asisten_putri', 'gk', 'all'])
         && (!('claimCode' in data) || (data.claimCode is string && data.claimCode.size() <= 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -118,6 +118,7 @@ service cloud.firestore {
       return data.keys().hasAll(['schoolName', 'teamName', 'tagline', 'currentSemester', 'accentTheme', 'updatedAt'])
         && data.keys().hasOnly([
           'schoolName', 'teamName', 'tagline', 'schoolAddress', 'advisorName',
+          'advisorNip', 'advisorTitle', 'advisorPhotoUrl', 'advisorBio', 'advisorHistory',
           'headCoachTitle', 'logoUrl', 'heroImageUrl', 'instagram', 'tiktok',
           'youtube', 'whatsapp', 'currentSemester', 'accentTheme', 'playerCount', 'updatedAt'
         ])
@@ -126,6 +127,11 @@ service cloud.firestore {
         && data.tagline is string && data.tagline.size() <= 80
         && (!('schoolAddress' in data) || (data.schoolAddress is string && data.schoolAddress.size() <= 200))
         && (!('advisorName' in data) || (data.advisorName is string && data.advisorName.size() <= 100))
+        && (!('advisorNip' in data) || (data.advisorNip is string && data.advisorNip.size() <= 60))
+        && (!('advisorTitle' in data) || (data.advisorTitle is string && data.advisorTitle.size() <= 100))
+        && (!('advisorPhotoUrl' in data) || (data.advisorPhotoUrl is string && data.advisorPhotoUrl.size() <= 350000))
+        && (!('advisorBio' in data) || (data.advisorBio is string && data.advisorBio.size() <= 1500))
+        && (!('advisorHistory' in data) || isStringList(data.advisorHistory, 25))
         && (!('headCoachTitle' in data) || (data.headCoachTitle is string && data.headCoachTitle.size() <= 100))
         && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 300000))
         && (!('heroImageUrl' in data) || (data.heroImageUrl is string && data.heroImageUrl.size() <= 450000))
@@ -203,7 +209,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.title is string && data.title.size() <= 100
-        && data.specialty in ['putra', 'putri', 'gk', 'all']
+        && data.specialty in ['putra', 'putri', 'asisten_putra', 'asisten_putri', 'gk', 'all']
         && data.avatarUrl is string && data.avatarUrl.size() <= 350000
         && data.bio is string && data.bio.size() <= 1500
         && data.license is string && data.license.size() <= 200
@@ -230,7 +236,7 @@ service cloud.firestore {
       return data.keys().hasAll(['coachId', 'coachSpecialty', 'codeHint', 'active', 'updatedAt'])
         && data.keys().hasOnly(['coachId', 'coachSpecialty', 'codeHint', 'active', 'updatedAt'])
         && isValidId(data.coachId)
-        && data.coachSpecialty in ['putra', 'putri', 'gk', 'all']
+        && data.coachSpecialty in ['putra', 'putri', 'asisten_putra', 'asisten_putri', 'gk', 'all']
         && data.codeHint is string && data.codeHint.size() <= 32
         && data.active is bool
         && data.updatedAt is timestamp;
@@ -266,7 +272,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'title', 'activityType', 'date', 'startTime', 'endTime',
-          'location', 'coachName', 'notes', 'status', 'semester', 'programId',
+          'location', 'coachName', 'notes', 'status', 'semester', 'targetGroup', 'programId',
           'activeSessionToken', 'sessionActivatedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -280,6 +286,7 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 600
         && data.status in ['terjadwal', 'berlangsung', 'diubah', 'dibatalkan', 'selesai']
         && data.semester is string && data.semester.size() <= 40
+        && (!('targetGroup' in data) || data.targetGroup == null || data.targetGroup in ['all', 'putra', 'putri', 'gk'])
         && (!('programId' in data) || data.programId == null || (data.programId is string && data.programId.size() <= 128))
         && (!('activeSessionToken' in data) || data.activeSessionToken == null || (data.activeSessionToken is string && data.activeSessionToken.size() <= 128))
         && (!('sessionActivatedAt' in data) || data.sessionActivatedAt == null || (data.sessionActivatedAt is string && data.sessionActivatedAt.size() <= 40))
@@ -296,7 +303,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'title', 'focusArea', 'targetAttributes', 'level', 'durationMinutes',
           'equipment', 'objective', 'progressionNote', 'drills', 'createdBy', 'source',
-          'createdAt', 'updatedAt'
+          'targetGroup', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
@@ -310,6 +317,7 @@ service cloud.firestore {
         && data.drills is list && data.drills.size() <= 15 && (data.drills.size() == 0 || data.drills[0] is map)
         && data.createdBy is string && data.createdBy.size() <= 100
         && data.source in ['manual', 'ai']
+        && (!('targetGroup' in data) || data.targetGroup == null || data.targetGroup in ['all', 'putra', 'putri', 'gk'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -470,11 +478,11 @@ service cloud.firestore {
     match /players/{playerId} {
       allow get: if isValidId(playerId) && (
         isAdmin()
-        || (isCoach() && (myCoachSpecialty() in ['all', 'putra', 'putri'] || existing().position == 'GK'))
+        || (isCoach() && (myCoachSpecialty() in ['all', 'putra', 'putri', 'asisten_putra', 'asisten_putri'] || existing().position == 'GK'))
         || isPlayer()
       );
       allow list: if isAdmin()
-        || (isCoach() && (myCoachSpecialty() in ['all', 'putra', 'putri'] || resource.data.position == 'GK'))
+        || (isCoach() && (myCoachSpecialty() in ['all', 'putra', 'putri', 'asisten_putra', 'asisten_putri'] || resource.data.position == 'GK'))
         || isPlayer();
       allow create: if isAdmin()
         && isValidId(playerId)
@@ -493,8 +501,8 @@ service cloud.firestore {
             && (
               myCoachSpecialty() == 'all'
               || (myCoachSpecialty() == 'gk' && existing().position == 'GK')
-              || (myCoachSpecialty() == 'putra' && (!('gender' in existing()) || existing().gender in ['Putra', 'L']))
-              || (myCoachSpecialty() == 'putri' && ('gender' in existing()) && existing().gender in ['Putri', 'P'])
+              || (myCoachSpecialty() in ['putra', 'asisten_putra'] && (!('gender' in existing()) || existing().gender in ['Putra', 'L']))
+              || (myCoachSpecialty() in ['putri', 'asisten_putri'] && ('gender' in existing()) && existing().gender in ['Putri', 'P'])
             )
             && incoming().diff(existing()).affectedKeys().hasOnly(['position', 'avatarUrl', 'ovr', 'stats', 'goals', 'assists', 'matchesPlayed', 'cleanSheets', 'updatedAt']))
           || (isPlayer()
@@ -604,37 +612,65 @@ service cloud.firestore {
     match /schedules/{scheduleId} {
       allow get: if isValidId(scheduleId) && (isAdmin() || isCoach() || isPlayer());
       allow list: if isAdmin() || isCoach() || isPlayer();
-      allow create: if (isAdmin() || isCoach())
+      allow create: if (
+          isAdmin()
+          || (isCoach() && myCoachSpecialty() in ['all', 'putra', 'putri'])
+          || (isCoach() && myCoachSpecialty() == 'gk' && ('targetGroup' in incoming()) && incoming().targetGroup == 'gk')
+        )
         && isValidId(scheduleId)
         && isValidSchedule(incoming())
         && incoming().id == scheduleId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if (isAdmin() || isCoach())
+      allow update: if (
+          isAdmin()
+          || (isCoach() && myCoachSpecialty() in ['all', 'putra', 'putri'])
+          || (isCoach() && myCoachSpecialty() == 'gk'
+            && ('targetGroup' in existing()) && existing().targetGroup == 'gk'
+            && ('targetGroup' in incoming()) && incoming().targetGroup == 'gk')
+        )
         && isValidId(scheduleId)
         && isValidSchedule(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if (isAdmin() || isCoach()) && isValidId(scheduleId);
+      allow delete: if (
+          isAdmin()
+          || (isCoach() && myCoachSpecialty() in ['all', 'putra', 'putri'])
+          || (isCoach() && myCoachSpecialty() == 'gk' && ('targetGroup' in existing()) && existing().targetGroup == 'gk')
+        )
+        && isValidId(scheduleId);
     }
 
     match /trainingPrograms/{programId} {
       allow get: if isValidId(programId) && (isAdmin() || isCoach());
       allow list: if isAdmin() || isCoach();
-      allow create: if (isAdmin() || isCoach())
+      allow create: if (
+          isAdmin()
+          || (isCoach() && (myCoachSpecialty() != 'gk' || (('targetGroup' in incoming()) && incoming().targetGroup == 'gk')))
+        )
         && isValidId(programId)
         && isValidTrainingProgram(incoming())
         && incoming().id == programId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if (isAdmin() || isCoach())
+      allow update: if (
+          isAdmin()
+          || (isCoach() && (
+            myCoachSpecialty() != 'gk'
+            || (('targetGroup' in existing()) && existing().targetGroup == 'gk' && ('targetGroup' in incoming()) && incoming().targetGroup == 'gk')
+          ))
+        )
         && isValidId(programId)
         && isValidTrainingProgram(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if (isAdmin() || isCoach()) && isValidId(programId);
+      allow delete: if (
+          isAdmin()
+          || (isCoach() && (myCoachSpecialty() != 'gk' || (('targetGroup' in existing()) && existing().targetGroup == 'gk')))
+        )
+        && isValidId(programId);
     }
 
     match /attendance/{attId} {
@@ -709,7 +745,7 @@ service cloud.firestore {
       allow list: if isAdmin()
         || isCoach()
         || (isPlayer() && resource.data.playerId == myPlayerId() && resource.data.status == 'final');
-      allow create, update: if (isAdmin() || isCoach())
+      allow create, update: if (isAdmin() || (isCoach() && myCoachSpecialty() in ['all', 'putra', 'putri']))
         && isValidId(reportId)
         && isValidReport(incoming())
         && incoming().id == reportId

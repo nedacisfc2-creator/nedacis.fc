@@ -101,6 +101,7 @@ app.post('/api/programs/generate-ai', async (req, res) => {
       level?: 'Dasar' | 'Menengah' | 'Kompetitif';
       durationMinutes?: number;
       specialNotes?: string;
+      targetFocus?: 'all' | 'putra' | 'putri' | 'gk';
       players?: Player[];
       recentPrograms?: TrainingProgram[];
       recentEvaluations?: SkillEvaluation[];
@@ -110,6 +111,10 @@ app.post('/api/programs/generate-ai', async (req, res) => {
       ? (body.level as 'Dasar' | 'Menengah' | 'Kompetitif')
       : 'Menengah';
 
+    const targetFocus = ['all', 'putra', 'putri', 'gk'].includes(String(body.targetFocus))
+      ? (body.targetFocus as 'all' | 'putra' | 'putri' | 'gk')
+      : 'all';
+
     const draft = await generateProgressiveTrainingProgram({
       teamName: String(body.teamName || 'Nedacis Futsal'),
       schoolName: String(body.schoolName || 'SMP Negeri 2 Ciamis'),
@@ -117,6 +122,7 @@ app.post('/api/programs/generate-ai', async (req, res) => {
       level,
       durationMinutes: Math.max(30, Math.min(240, Number(body.durationMinutes) || 120)),
       specialNotes: String(body.specialNotes || ''),
+      targetFocus,
       players: Array.isArray(body.players) ? body.players : [],
       recentPrograms: Array.isArray(body.recentPrograms) ? body.recentPrograms : [],
       recentEvaluations: Array.isArray(body.recentEvaluations) ? body.recentEvaluations : [],

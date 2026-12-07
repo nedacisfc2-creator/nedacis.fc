@@ -1,9 +1,13 @@
-import type { CoachSpecialty } from '../types.ts';
+import type { CoachSpecialty, ScheduleTargetGroup, UserRole } from '../types.ts';
 
-export function normalizeCoachSpecialty(val: unknown): 'putra' | 'putri' | 'gk' {
+export function normalizeCoachSpecialty(
+  val: unknown
+): 'putra' | 'putri' | 'asisten_putra' | 'asisten_putri' | 'gk' {
   const s = String(val || '').trim().toLowerCase();
   if (s === 'gk') return 'gk';
   if (s === 'putri') return 'putri';
+  if (s === 'asisten_putra') return 'asisten_putra';
+  if (s === 'asisten_putri') return 'asisten_putri';
   return 'putra';
 }
 
@@ -13,6 +17,10 @@ export function coachSpecialtyLabel(specialty?: CoachSpecialty): string {
       return 'Pelatih Penjaga Gawang';
     case 'putri':
       return 'Tim Putri';
+    case 'asisten_putra':
+      return 'Asisten Pelatih Putra';
+    case 'asisten_putri':
+      return 'Asisten Pelatih Putri';
     case 'putra':
     case 'all':
     default:
@@ -20,11 +28,53 @@ export function coachSpecialtyLabel(specialty?: CoachSpecialty): string {
   }
 }
 
+export function isAssistantSpecialty(specialty?: CoachSpecialty): boolean {
+  return specialty === 'asisten_putra' || specialty === 'asisten_putri';
+}
+
+export function canInputReport(role: UserRole, specialty?: CoachSpecialty): boolean {
+  if (role === 'admin') return true;
+  if (role !== 'coach') return false;
+  return specialty === 'putra' || specialty === 'putri' || specialty === 'all';
+}
+
+export function canManageTeamSchedules(role: UserRole, specialty?: CoachSpecialty): boolean {
+  if (role === 'admin') return true;
+  if (role !== 'coach') return false;
+  return specialty === 'putra' || specialty === 'putri' || specialty === 'all';
+}
+
+export function canManageGkSchedules(role: UserRole, specialty?: CoachSpecialty): boolean {
+  return role === 'coach' && specialty === 'gk';
+}
+
+export function coachTeamScope(specialty?: CoachSpecialty): ScheduleTargetGroup {
+  if (specialty === 'gk') return 'gk';
+  if (specialty === 'putri' || specialty === 'asisten_putri') return 'putri';
+  if (specialty === 'putra' || specialty === 'asisten_putra') return 'putra';
+  return 'all';
+}
+
+export function scheduleTargetLabel(targetGroup?: ScheduleTargetGroup): string {
+  switch (targetGroup) {
+    case 'gk':
+      return 'Khusus Penjaga Gawang (GK)';
+    case 'putra':
+      return 'Tim Putra';
+    case 'putri':
+      return 'Tim Putri';
+    case 'all':
+    default:
+      return 'Semua Tim';
+  }
+}
+
 export function inferCoachPriority(title: string, specialty: CoachSpecialty): number {
   const lower = (title || '').toLowerCase();
-  if (lower.includes('kepala')) return 1;
-  if (lower.includes('asisten') || lower.includes('assiten')) return 2;
+  if (specialty === 'asisten_putra' || specialty === 'asisten_putri') return 2;
   if (specialty === 'gk' || lower.includes('penjaga gawang') || lower.includes('kiper')) return 3;
+  if (lower.includes('kepala') || specialty === 'putra' || specialty === 'putri' || specialty === 'all') return 1;
+  if (lower.includes('asisten') || lower.includes('assiten')) return 2;
   return 4;
 }
 

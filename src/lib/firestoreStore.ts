@@ -47,6 +47,7 @@ import type {
   Player,
   PlayerGender,
   ScheduleStatus,
+  ScheduleTargetGroup,
   SemesterReport,
   SessionUser,
   SkillEvaluation,
@@ -64,7 +65,12 @@ export const DEFAULT_CLUB_SETTINGS: ClubSettings = {
   teamName: 'Nedacis Futsal',
   tagline: 'Ekstrakurikuler Futsal',
   schoolAddress: 'Jl. Jend. Sudirman No. 23, Kab. Ciamis, Jawa Barat',
-  advisorName: 'Pembina Ekstrakurikuler Futsal',
+  advisorName: 'Galih Cipta Setia, S.Pd.',
+  advisorNip: 'NIP. 19890526 202221 1 006',
+  advisorTitle: 'Pembina Ekstrakurikuler Futsal',
+  advisorPhotoUrl: '',
+  advisorBio: '',
+  advisorHistory: [],
   headCoachTitle: 'Pelatih Ekstrakurikuler Futsal',
   logoUrl: '/src/assets/images/futsal_club_crest_1796372630246.jpg',
   heroImageUrl: '/src/assets/images/hero_futsal_court_1796372631744.jpg',
@@ -131,12 +137,22 @@ function normalizeStats(raw: unknown): FutStats {
 function docToClubSettings(raw: Record<string, unknown> | undefined): ClubSettings {
   if (!raw) return { ...DEFAULT_CLUB_SETTINGS };
   const theme = raw.accentTheme === 'gold' || raw.accentTheme === 'crimson' ? raw.accentTheme : 'emerald';
+  const rawAdvisor = String(raw.advisorName || '').trim();
+  const advisorName =
+    !rawAdvisor || rawAdvisor === 'Pembina Ekstrakurikuler Futsal'
+      ? DEFAULT_CLUB_SETTINGS.advisorName
+      : rawAdvisor;
   return {
     schoolName: String(raw.schoolName || DEFAULT_CLUB_SETTINGS.schoolName),
     teamName: String(raw.teamName || DEFAULT_CLUB_SETTINGS.teamName),
     tagline: String(raw.tagline || DEFAULT_CLUB_SETTINGS.tagline),
     schoolAddress: String(raw.schoolAddress ?? DEFAULT_CLUB_SETTINGS.schoolAddress),
-    advisorName: String(raw.advisorName ?? DEFAULT_CLUB_SETTINGS.advisorName),
+    advisorName,
+    advisorNip: String(raw.advisorNip ?? DEFAULT_CLUB_SETTINGS.advisorNip),
+    advisorTitle: String(raw.advisorTitle || DEFAULT_CLUB_SETTINGS.advisorTitle),
+    advisorPhotoUrl: String(raw.advisorPhotoUrl ?? ''),
+    advisorBio: String(raw.advisorBio ?? ''),
+    advisorHistory: Array.isArray(raw.advisorHistory) ? raw.advisorHistory.map((x) => String(x)) : [],
     headCoachTitle: String(raw.headCoachTitle ?? DEFAULT_CLUB_SETTINGS.headCoachTitle),
     logoUrl: String(raw.logoUrl ?? DEFAULT_CLUB_SETTINGS.logoUrl),
     heroImageUrl: String(raw.heroImageUrl ?? DEFAULT_CLUB_SETTINGS.heroImageUrl),
@@ -188,9 +204,7 @@ function docToCoach(
   photos: CoachActivityPhoto[] = [],
   codeHint = ''
 ): Coach {
-  const rawSpec = String(d.specialty || '').trim().toLowerCase();
-  const specialty: CoachSpecialty =
-    rawSpec === 'gk' ? 'gk' : rawSpec === 'putri' ? 'putri' : rawSpec === 'putra' ? 'putra' : 'putra';
+  const specialty: CoachSpecialty = normalizeCoachSpecialty(d.specialty);
   return {
     id: String(d.id || id),
     name: String(d.name || ''),
@@ -224,6 +238,12 @@ function docToGallery(id: string, d: Record<string, unknown>): GalleryItem {
   };
 }
 
+function normalizeTargetGroup(val: unknown): ScheduleTargetGroup {
+  const raw = String(val || '').trim().toLowerCase();
+  if (raw === 'putra' || raw === 'putri' || raw === 'gk') return raw;
+  return 'all';
+}
+
 function docToSchedule(id: string, d: Record<string, unknown>): TrainingSchedule {
   return {
     id: String(d.id || id),
@@ -241,6 +261,7 @@ function docToSchedule(id: string, d: Record<string, unknown>): TrainingSchedule
       ? d.status
       : 'terjadwal') as ScheduleStatus,
     semester: String(d.semester || DEFAULT_SEMESTER),
+    targetGroup: normalizeTargetGroup(d.targetGroup),
     programId: d.programId ? String(d.programId) : null,
     activeSessionToken: d.activeSessionToken ? String(d.activeSessionToken) : null,
     sessionActivatedAt: d.sessionActivatedAt ? String(d.sessionActivatedAt) : null,
@@ -263,6 +284,7 @@ function docToProgram(id: string, d: Record<string, unknown>): TrainingProgram {
     drills: Array.isArray(d.drills) ? (d.drills as TrainingDrill[]) : [],
     createdBy: String(d.createdBy || ''),
     source: d.source === 'ai' ? 'ai' : 'manual',
+    targetGroup: normalizeTargetGroup(d.targetGroup),
     createdAt: toIsoString(d.createdAt, new Date().toISOString()),
     updatedAt: toIsoString(d.updatedAt, new Date().toISOString()),
   };
@@ -527,33 +549,55 @@ export async function resolveSessionAccount(firebaseUser: User): Promise<Session
   const data = accSnap.data() as Record<string, unknown>;
 
   if (data.role === 'player' && typeof data.playerId === 'string') {
-    const playerSnap = await getDoc(doc(db, 'players', data.playerId));
-    if (!playerSnap.exists()) return null;
-    const p = docToPlayer(playerSnap.id, playerSnap.data() as Record<string, unknown>);
-    if (p.status === 'nonaktif') return null;
-    return {
-      userKey: p.id,
-      role: 'player',
-      name: p.name,
-      playerId: p.id,
-      nisn: p.nisn,
-      avatarUrl: p.avatarUrl,
-    };
+    try {
+      const playerSnap = await getDoc(doc(db, 'players', data.playerId));
+      if (!playerSnap.exists()) {
+        await unlinkAccount(firebaseUser.uid).catch(() => {});
+        return null;
+      }
+      const p = docToPlayer(playerSnap.id, playerSnap.data() as Record<string, unknown>);
+      if (p.status === 'nonaktif') {
+        await unlinkAccount(firebaseUser.uid).catch(() => {});
+        return null;
+      }
+      return {
+        userKey: p.id,
+        role: 'player',
+        name: p.name,
+        playerId: p.id,
+        nisn: p.nisn,
+        avatarUrl: p.avatarUrl,
+      };
+    } catch {
+      await unlinkAccount(firebaseUser.uid).catch(() => {});
+      return null;
+    }
   }
 
   if (data.role === 'coach' && typeof data.coachId === 'string') {
-    const coachSnap = await getDoc(doc(db, 'coaches', data.coachId));
-    if (!coachSnap.exists()) return null;
-    const c = docToCoach(coachSnap.id, coachSnap.data() as Record<string, unknown>);
-    if (!c.active) return null;
-    return {
-      userKey: c.id,
-      role: 'coach',
-      name: c.name,
-      coachId: c.id,
-      coachSpecialty: c.specialty,
-      avatarUrl: c.avatarUrl,
-    };
+    try {
+      const coachSnap = await getDoc(doc(db, 'coaches', data.coachId));
+      if (!coachSnap.exists()) {
+        await unlinkAccount(firebaseUser.uid).catch(() => {});
+        return null;
+      }
+      const c = docToCoach(coachSnap.id, coachSnap.data() as Record<string, unknown>);
+      if (!c.active) {
+        await unlinkAccount(firebaseUser.uid).catch(() => {});
+        return null;
+      }
+      return {
+        userKey: c.id,
+        role: 'coach',
+        name: c.name,
+        coachId: c.id,
+        coachSpecialty: c.specialty,
+        avatarUrl: c.avatarUrl,
+      };
+    } catch {
+      await unlinkAccount(firebaseUser.uid).catch(() => {});
+      return null;
+    }
   }
 
   return null;
@@ -630,19 +674,32 @@ export async function linkPlayerAccount(firebaseUser: User, nisnInput: string): 
     updatedAt: serverTimestamp(),
   });
 
-  const playerSnap = await getDoc(doc(db, 'players', lookup.playerId));
-  if (!playerSnap.exists()) {
-    throw new Error('Profil pemain tidak ditemukan.');
+  try {
+    const playerSnap = await getDoc(doc(db, 'players', lookup.playerId));
+    if (!playerSnap.exists()) {
+      await deleteDoc(accountRef).catch(() => {});
+      throw new Error('Profil pemain tidak ditemukan.');
+    }
+    const p = docToPlayer(playerSnap.id, playerSnap.data() as Record<string, unknown>);
+    if (p.status === 'nonaktif') {
+      await deleteDoc(accountRef).catch(() => {});
+      throw new Error('Status akun siswa tidak aktif. Hubungi Admin.');
+    }
+    return {
+      userKey: p.id,
+      role: 'player',
+      name: p.name,
+      playerId: p.id,
+      nisn: p.nisn,
+      avatarUrl: p.avatarUrl,
+    };
+  } catch (err) {
+    await deleteDoc(accountRef).catch(() => {});
+    if (err instanceof Error && (err.message.includes('nonaktif') || err.message.includes('tidak ditemukan'))) {
+      throw err;
+    }
+    throw new Error('Status akun siswa tidak aktif atau tidak ditemukan. Hubungi Admin.');
   }
-  const p = docToPlayer(playerSnap.id, playerSnap.data() as Record<string, unknown>);
-  return {
-    userKey: p.id,
-    role: 'player',
-    name: p.name,
-    playerId: p.id,
-    nisn: p.nisn,
-    avatarUrl: p.avatarUrl,
-  };
 }
 
 export async function linkCoachAccount(firebaseUser: User, claimCodeInput: string): Promise<SessionUser> {
@@ -659,9 +716,16 @@ export async function linkCoachAccount(firebaseUser: User, claimCodeInput: strin
   if (!claim.active || !claim.coachId) {
     throw new Error('Akun pelatih sedang dinonaktifkan oleh Admin.');
   }
-  const rawSpec = String(claim.coachSpecialty || '');
+  const rawSpec = String(claim.coachSpecialty || '').trim().toLowerCase();
   const coachSpecialty: CoachSpecialty =
-    rawSpec === 'gk' || rawSpec === 'putra' || rawSpec === 'putri' || rawSpec === 'all' ? rawSpec : 'all';
+    rawSpec === 'gk' ||
+    rawSpec === 'putra' ||
+    rawSpec === 'putri' ||
+    rawSpec === 'asisten_putra' ||
+    rawSpec === 'asisten_putri' ||
+    rawSpec === 'all'
+      ? (rawSpec as CoachSpecialty)
+      : 'all';
 
   const accountRef = doc(db, 'userAccounts', firebaseUser.uid);
   const existingAcc = await getDoc(accountRef);
@@ -680,19 +744,32 @@ export async function linkCoachAccount(firebaseUser: User, claimCodeInput: strin
     updatedAt: serverTimestamp(),
   });
 
-  const coachSnap = await getDoc(doc(db, 'coaches', claim.coachId));
-  if (!coachSnap.exists()) {
-    throw new Error('Profil pelatih tidak ditemukan.');
+  try {
+    const coachSnap = await getDoc(doc(db, 'coaches', claim.coachId));
+    if (!coachSnap.exists()) {
+      await deleteDoc(accountRef).catch(() => {});
+      throw new Error('Profil pelatih tidak ditemukan.');
+    }
+    const c = docToCoach(coachSnap.id, coachSnap.data() as Record<string, unknown>);
+    if (!c.active) {
+      await deleteDoc(accountRef).catch(() => {});
+      throw new Error('Akun pelatih sedang dinonaktifkan oleh Admin.');
+    }
+    return {
+      userKey: c.id,
+      role: 'coach',
+      name: c.name,
+      coachId: c.id,
+      coachSpecialty: c.specialty,
+      avatarUrl: c.avatarUrl,
+    };
+  } catch (err) {
+    await deleteDoc(accountRef).catch(() => {});
+    if (err instanceof Error && (err.message.includes('dinonaktifkan') || err.message.includes('tidak ditemukan'))) {
+      throw err;
+    }
+    throw new Error('Akun pelatih sedang dinonaktifkan atau tidak ditemukan.');
   }
-  const c = docToCoach(coachSnap.id, coachSnap.data() as Record<string, unknown>);
-  return {
-    userKey: c.id,
-    role: 'coach',
-    name: c.name,
-    coachId: c.id,
-    coachSpecialty: c.specialty,
-    avatarUrl: c.avatarUrl,
-  };
 }
 
 export async function unlinkAccount(uid: string): Promise<void> {
@@ -1533,9 +1610,114 @@ export function createEmptyStoreState(): LiveStoreState {
 
 export function subscribeAllData(
   user: SessionUser,
-  onUpdate: (patch: Partial<LiveStoreState>) => void
+  onUpdate: (patch: Partial<LiveStoreState>) => void,
+  onSessionInvalidated?: (reason: string) => void,
+  onSessionSynced?: (updatedUser: SessionUser) => void
 ): () => void {
   const unsubs: Unsubscribe[] = [];
+  const photoUnsubs = new Map<string, Unsubscribe>();
+  let disposed = false;
+  let sessionInvalidated = false;
+  let checkingSession = false;
+
+  const cleanupAll = () => {
+    if (disposed) return;
+    disposed = true;
+    unsubs.forEach((u) => u());
+    for (const u of photoUnsubs.values()) u();
+    photoUnsubs.clear();
+  };
+
+  const handleListenerError = (err: unknown, opType: OperationType, path: string) => {
+    if (disposed || sessionInvalidated) return;
+    const errCode = (err as { code?: string } | undefined)?.code || '';
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const isPermDenied = errCode === 'permission-denied' || errMsg.includes('Missing or insufficient permissions');
+
+    if (isPermDenied && user.role !== 'admin' && onSessionInvalidated) {
+      const fbUser = auth.currentUser;
+      if (!fbUser) {
+        sessionInvalidated = true;
+        cleanupAll();
+        onSessionInvalidated('Sesi login Anda telah berakhir. Silakan masuk kembali.');
+        return;
+      }
+      if (checkingSession) return;
+      checkingSession = true;
+      // Verify whether the player/coach account was deleted, deactivated, or switched in another tab
+      void resolveSessionAccount(fbUser)
+        .then((validSession) => {
+          checkingSession = false;
+          if (disposed || sessionInvalidated) return;
+          if (!validSession) {
+            sessionInvalidated = true;
+            cleanupAll();
+            onSessionInvalidated('Data akun Anda telah diperbarui atau dinonaktifkan oleh Admin. Silakan masuk kembali.');
+            return;
+          }
+          if (validSession.role !== user.role || validSession.userKey !== user.userKey) {
+            sessionInvalidated = true;
+            cleanupAll();
+            onSessionInvalidated('Sesi akun berubah karena login baru di tab atau perangkat lain. Silakan masuk kembali.');
+            return;
+          }
+          if (validSession.coachSpecialty !== user.coachSpecialty) {
+            sessionInvalidated = true;
+            cleanupAll();
+            if (onSessionSynced) {
+              onSessionSynced(validSession);
+            } else {
+              onSessionInvalidated('Peran pelatih Anda telah diperbarui oleh Admin. Silakan masuk kembali.');
+            }
+            return;
+          }
+          sessionInvalidated = true;
+          cleanupAll();
+          onSessionInvalidated('Akses sesi Anda berubah atau memerlukan verifikasi ulang. Silakan masuk kembali.');
+        })
+        .catch(() => {
+          checkingSession = false;
+          if (!disposed && !sessionInvalidated) {
+            sessionInvalidated = true;
+            cleanupAll();
+            onSessionInvalidated('Sesi login Anda tidak valid atau telah berubah. Silakan masuk kembali.');
+          }
+        });
+      return;
+    }
+
+    handleFirestoreError(err, opType, path);
+  };
+
+  // 0. Watch own userAccounts/{uid} doc so cross-tab login/logout transitions tear down listeners cleanly
+  if (user.role !== 'admin' && auth.currentUser && onSessionInvalidated) {
+    const expectedUid = auth.currentUser.uid;
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'userAccounts', expectedUid),
+        (accSnap) => {
+          if (disposed || sessionInvalidated) return;
+          if (!accSnap.exists()) {
+            sessionInvalidated = true;
+            cleanupAll();
+            onSessionInvalidated('Sesi login Anda telah berakhir. Silakan masuk kembali.');
+            return;
+          }
+          const accData = accSnap.data() as Record<string, unknown>;
+          const nextRole = accData.role;
+          const nextKey = nextRole === 'player' ? accData.playerId : nextRole === 'coach' ? accData.coachId : null;
+          if (nextRole !== user.role || nextKey !== user.userKey) {
+            sessionInvalidated = true;
+            cleanupAll();
+            onSessionInvalidated('Sesi akun berubah karena login baru di tab atau perangkat lain. Silakan masuk kembali.');
+          }
+        },
+        () => {
+          // Non-fatal: collection listener error handler will also verify and clean up if needed
+        }
+      )
+    );
+  }
 
   // 1. Club Settings
   unsubs.push(
@@ -1546,7 +1728,7 @@ export function subscribeAllData(
           onUpdate({ clubSettings: docToClubSettings(snap.data() as Record<string, unknown>) });
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, 'clubSettings/main')
+      (err) => handleListenerError(err, OperationType.GET, 'clubSettings/main')
     )
   );
 
@@ -1565,7 +1747,7 @@ export function subscribeAllData(
           .sort((a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));
         onUpdate({ players: list });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'players')
+      (err) => handleListenerError(err, OperationType.LIST, 'players')
     )
   );
 
@@ -1573,7 +1755,6 @@ export function subscribeAllData(
   let rawCoaches: Array<{ id: string; data: Record<string, unknown> }> = [];
   const coachPhotosMap = new Map<string, CoachActivityPhoto[]>();
   const coachHintsMap = new Map<string, string>();
-  const photoUnsubs = new Map<string, Unsubscribe>();
 
   const emitCoaches = () => {
     const built = rawCoaches.map(({ id, data }) =>
@@ -1626,7 +1807,7 @@ export function subscribeAllData(
                 coachPhotosMap.set(cid, photos);
                 emitCoaches();
               },
-              (err) => handleFirestoreError(err, OperationType.LIST, `coaches/${cid}/activityPhotos`)
+              (err) => handleListenerError(err, OperationType.LIST, `coaches/${cid}/activityPhotos`)
             );
             photoUnsubs.set(cid, pUnsub);
           }
@@ -1634,7 +1815,7 @@ export function subscribeAllData(
 
         emitCoaches();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'coaches')
+      (err) => handleListenerError(err, OperationType.LIST, 'coaches')
     )
   );
 
@@ -1652,7 +1833,7 @@ export function subscribeAllData(
           });
           emitCoaches();
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'coachSecrets')
+        (err) => handleListenerError(err, OperationType.LIST, 'coachSecrets')
       )
     );
   }
@@ -1667,7 +1848,7 @@ export function subscribeAllData(
           .sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.createdAt.localeCompare(a.createdAt));
         onUpdate({ gallery: list });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'gallery')
+      (err) => handleListenerError(err, OperationType.LIST, 'gallery')
     )
   );
 
@@ -1681,7 +1862,7 @@ export function subscribeAllData(
           .sort((a, b) => b.date.localeCompare(a.date) || b.startTime.localeCompare(a.startTime));
         onUpdate({ schedules: list });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'schedules')
+      (err) => handleListenerError(err, OperationType.LIST, 'schedules')
     )
   );
 
@@ -1696,7 +1877,7 @@ export function subscribeAllData(
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
           onUpdate({ programs: list });
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'trainingPrograms')
+        (err) => handleListenerError(err, OperationType.LIST, 'trainingPrograms')
       )
     );
   } else {
@@ -1717,7 +1898,7 @@ export function subscribeAllData(
           .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
         onUpdate({ attendance: list });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'attendance')
+      (err) => handleListenerError(err, OperationType.LIST, 'attendance')
     )
   );
 
@@ -1735,7 +1916,7 @@ export function subscribeAllData(
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         onUpdate({ evaluations: list });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'evaluations')
+      (err) => handleListenerError(err, OperationType.LIST, 'evaluations')
     )
   );
 
@@ -1749,7 +1930,7 @@ export function subscribeAllData(
           .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt.localeCompare(a.createdAt));
         onUpdate({ announcements: list });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'announcements')
+      (err) => handleListenerError(err, OperationType.LIST, 'announcements')
     )
   );
 
@@ -1772,7 +1953,7 @@ export function subscribeAllData(
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
         onUpdate({ reports: list });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'semesterReports')
+      (err) => handleListenerError(err, OperationType.LIST, 'semesterReports')
     )
   );
 
@@ -1799,7 +1980,7 @@ export function subscribeAllData(
           notifBuckets.set(key, map);
           emitNotifs();
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
+        (err) => handleListenerError(err, OperationType.LIST, 'notifications')
       )
     );
   };
@@ -1821,11 +2002,7 @@ export function subscribeAllData(
     );
   }
 
-  return () => {
-    unsubs.forEach((u) => u());
-    for (const u of photoUnsubs.values()) u();
-    photoUnsubs.clear();
-  };
+  return cleanupAll;
 }
 
 // ---------- HELPER: NOTIFICATIONS ----------
@@ -1874,7 +2051,14 @@ export async function updateClubSettings(next: ClubSettings): Promise<ClubSettin
     teamName: next.teamName.trim().slice(0, 80) || DEFAULT_CLUB_SETTINGS.teamName,
     tagline: next.tagline.trim().slice(0, 80) || DEFAULT_CLUB_SETTINGS.tagline,
     schoolAddress: (next.schoolAddress || '').trim().slice(0, 200),
-    advisorName: (next.advisorName || '').trim().slice(0, 100),
+    advisorName: (next.advisorName || '').trim().slice(0, 100) || DEFAULT_CLUB_SETTINGS.advisorName,
+    advisorNip: (next.advisorNip || '').trim().slice(0, 60),
+    advisorTitle: (next.advisorTitle || '').trim().slice(0, 100) || DEFAULT_CLUB_SETTINGS.advisorTitle,
+    advisorPhotoUrl: (next.advisorPhotoUrl || '').slice(0, 350000),
+    advisorBio: (next.advisorBio || '').trim().slice(0, 1500),
+    advisorHistory: Array.isArray(next.advisorHistory)
+      ? next.advisorHistory.map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 25)
+      : [],
     headCoachTitle: (next.headCoachTitle || '').trim().slice(0, 100),
     logoUrl: (next.logoUrl || '').slice(0, 300000),
     heroImageUrl: (next.heroImageUrl || '').slice(0, 450000),
@@ -2373,7 +2557,17 @@ export async function createCoach(
 
   const id = makeId('coach');
   const specialty: CoachSpecialty = normalizeCoachSpecialty(input.specialty);
-  const title = (input.title || (specialty === 'gk' ? 'Pelatih Penjaga Gawang' : specialty === 'putri' ? 'Pelatih Tim Putri' : 'Pelatih Tim Putra')).trim().slice(0, 100);
+  const defaultTitle =
+    specialty === 'gk'
+      ? 'Pelatih Penjaga Gawang'
+      : specialty === 'putri'
+        ? 'Pelatih Tim Putri'
+        : specialty === 'asisten_putra'
+          ? 'Asisten Pelatih Tim Putra'
+          : specialty === 'asisten_putri'
+            ? 'Asisten Pelatih Tim Putri'
+            : 'Pelatih Tim Putra';
+  const title = (input.title || defaultTitle).trim().slice(0, 100);
   const displayOrder =
     Number(input.displayOrder) > 0
       ? Number(input.displayOrder)
@@ -2690,6 +2884,7 @@ export async function generateAiProgramDraft(params: {
   level: 'Dasar' | 'Menengah' | 'Kompetitif';
   durationMinutes: number;
   specialNotes: string;
+  targetFocus?: 'all' | 'putra' | 'putri' | 'gk';
   players: Player[];
   recentPrograms: TrainingProgram[];
   recentEvaluations: SkillEvaluation[];
@@ -2723,6 +2918,7 @@ export async function generateAiProgramDraft(params: {
       level: params.level,
       durationMinutes: params.durationMinutes,
       specialNotes: params.specialNotes,
+      targetFocus: params.targetFocus || 'all',
       players: params.players.map((p) => ({
         status: p.status,
         position: p.position,
@@ -2776,8 +2972,10 @@ export async function createTrainingProgram(input: {
   drills: TrainingDrill[];
   createdBy: string;
   source: 'manual' | 'ai';
+  targetGroup?: ScheduleTargetGroup;
 }): Promise<TrainingProgram> {
   const id = makeId('prg');
+  const targetGroup = normalizeTargetGroup(input.targetGroup);
   await setDoc(doc(db, 'trainingPrograms', id), {
     id,
     title: input.title.trim().slice(0, 160),
@@ -2791,6 +2989,7 @@ export async function createTrainingProgram(input: {
     drills: input.drills.slice(0, 15),
     createdBy: input.createdBy.slice(0, 100),
     source: input.source,
+    targetGroup,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -2798,6 +2997,7 @@ export async function createTrainingProgram(input: {
   return {
     id,
     ...input,
+    targetGroup,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -2818,10 +3018,12 @@ export async function convertProgramToSchedule(
     coachName: string;
     semester: string;
     repeatWeeks?: number;
+    targetGroup?: ScheduleTargetGroup;
   }
 ): Promise<void> {
   const weeks = Math.max(1, Math.min(8, Number(input.repeatWeeks) || 1));
   const baseDate = new Date(`${input.date}T00:00:00`);
+  const targetGroup = normalizeTargetGroup(input.targetGroup ?? program.targetGroup);
   const notes = `Program: ${program.focusArea} | Target: ${program.targetAttributes.join(', ')} | ${program.objective}`.slice(0, 600);
   const batch = writeBatch(db);
 
@@ -2841,6 +3043,7 @@ export async function convertProgramToSchedule(
       notes,
       status: 'terjadwal',
       semester: input.semester.slice(0, 40) || DEFAULT_SEMESTER,
+      targetGroup,
       programId: program.id,
       activeSessionToken: null,
       sessionActivatedAt: null,
@@ -2872,8 +3075,10 @@ export async function createSchedule(input: {
   coachName: string;
   notes: string;
   semester: string;
+  targetGroup?: ScheduleTargetGroup;
 }): Promise<void> {
   const id = makeId('sch');
+  const targetGroup = normalizeTargetGroup(input.targetGroup);
   await setDoc(doc(db, 'schedules', id), {
     id,
     title: input.title.trim().slice(0, 160),
@@ -2886,6 +3091,7 @@ export async function createSchedule(input: {
     notes: input.notes.trim().slice(0, 600),
     status: 'terjadwal',
     semester: input.semester.slice(0, 40) || DEFAULT_SEMESTER,
+    targetGroup,
     programId: null,
     activeSessionToken: null,
     sessionActivatedAt: null,
@@ -2913,8 +3119,10 @@ export async function updateSchedule(
     coachName: string;
     notes: string;
     status: ScheduleStatus;
+    targetGroup?: ScheduleTargetGroup;
   }
 ): Promise<void> {
+  const targetGroup = normalizeTargetGroup(input.targetGroup);
   await updateDoc(doc(db, 'schedules', id), {
     title: input.title.trim().slice(0, 160),
     activityType: input.activityType,
@@ -2925,6 +3133,7 @@ export async function updateSchedule(
     coachName: input.coachName.trim().slice(0, 100),
     notes: input.notes.trim().slice(0, 600),
     status: input.status,
+    targetGroup,
     updatedAt: serverTimestamp(),
   });
 }
@@ -2965,35 +3174,70 @@ export async function closeScheduleSession(
   existingAttendance: AttendanceRecord[],
   recordedBy: string
 ): Promise<void> {
-  const recordedIds = new Set(
-    existingAttendance.filter((a) => a.scheduleId === schedule.id).map((a) => a.playerId)
-  );
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'schedules', schedule.id), {
+  // 1. Tutup sesi pada dokumen jadwal terlebih dahulu agar barcode langsung nonaktif
+  await updateDoc(doc(db, 'schedules', schedule.id), {
     status: 'selesai',
     activeSessionToken: null,
     updatedAt: serverTimestamp(),
   });
 
+  // 2. Pastikan seluruh data absensi sesi ini (di atas limit state bila ada) ikut terbaca
+  const recordedIds = new Set(
+    existingAttendance.filter((a) => a.scheduleId === schedule.id).map((a) => a.playerId)
+  );
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'attendance'), where('scheduleId', '==', schedule.id), limit(500))
+    );
+    existingSnap.docs.forEach((d) => {
+      const pid = (d.data() as Record<string, unknown>).playerId;
+      if (typeof pid === 'string' && pid) recordedIds.add(pid);
+    });
+  } catch {
+    // Tetap gunakan existingAttendance dari listener bila query tambahan gagal
+  }
+
+  const unrecordedPlayers = activePlayers.filter(
+    (p) => p.status !== 'nonaktif' && !recordedIds.has(p.id)
+  );
+  if (unrecordedPlayers.length === 0) return;
+
   const nowIso = new Date().toISOString();
-  for (const p of activePlayers) {
-    if (p.status !== 'nonaktif' && !recordedIds.has(p.id)) {
+  const safeRecordedBy = (recordedBy || 'Pelatih').trim().slice(0, 100) || 'Pelatih';
+
+  // 3. Batch maksimal 5 dokumen per writeBatch agar aman di bawah batas 20 existsAfter/get Firestore Rules per batch
+  const CHUNK_SIZE = 5;
+  for (let i = 0; i < unrecordedPlayers.length; i += CHUNK_SIZE) {
+    const chunk = unrecordedPlayers.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    const payloads: Array<{ attId: string; data: Record<string, unknown> }> = [];
+
+    for (const p of chunk) {
       const attId = sanitizeDocId(`${schedule.id}__${p.id}`, 'att');
-      batch.set(doc(db, 'attendance', attId), {
+      const data = {
         id: attId,
         scheduleId: schedule.id,
         playerId: p.id,
         status: 'alpa',
         method: 'manual',
         sessionToken: null,
-        recordedBy: recordedBy.slice(0, 100),
+        recordedBy: safeRecordedBy,
         recordedAt: nowIso,
         notes: 'Otomatis alpa saat sesi ditutup',
-      });
+      };
+      payloads.push({ attId, data });
+      batch.set(doc(db, 'attendance', attId), data);
+    }
+
+    try {
+      await batch.commit();
+    } catch {
+      // Fallback per dokumen jika salah satu pemain sudah terhapus di server
+      await Promise.allSettled(
+        payloads.map((item) => setDoc(doc(db, 'attendance', item.attId), item.data))
+      );
     }
   }
-
-  await batch.commit();
 }
 
 // ---------- ATTENDANCE ----------
@@ -3048,6 +3292,18 @@ export async function scanSessionAttendance(
   return { schedule: sch };
 }
 
+function buildAttendanceRecordedAt(attendanceDate?: string): string {
+  const trimmed = (attendanceDate || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    return `${trimmed}T${hh}:${mm}:${ss}`;
+  }
+  return new Date().toISOString();
+}
+
 export async function markAttendance(params: {
   scheduleId: string;
   playerId?: string;
@@ -3056,6 +3312,7 @@ export async function markAttendance(params: {
   status: AttendanceStatus;
   method: AttendanceMethod;
   recordedBy: string;
+  attendanceDate?: string;
   notes?: string;
 }): Promise<void> {
   let resolvedPlayerId = params.playerId || '';
@@ -3086,10 +3343,70 @@ export async function markAttendance(params: {
     status: params.status,
     method: params.method,
     sessionToken: null,
-    recordedBy: params.recordedBy.slice(0, 100),
-    recordedAt: new Date().toISOString(),
+    recordedBy: (params.recordedBy || 'Pelatih').trim().slice(0, 100) || 'Pelatih',
+    recordedAt: buildAttendanceRecordedAt(params.attendanceDate),
     notes: (params.notes || '').slice(0, 250),
   });
+}
+
+export async function saveManualAttendanceBatch(params: {
+  scheduleId: string;
+  entries: Array<{ playerId: string; status: AttendanceStatus }>;
+  attendanceDate?: string;
+  recordedBy: string;
+}): Promise<void> {
+  if (params.entries.length === 0) return;
+  const recordedAt = buildAttendanceRecordedAt(params.attendanceDate);
+  const safeRecordedBy = (params.recordedBy || 'Pelatih').trim().slice(0, 100) || 'Pelatih';
+  const noteDate = params.attendanceDate && /^\d{4}-\d{2}-\d{2}$/.test(params.attendanceDate)
+    ? `Absen manual tanggal ${params.attendanceDate}`
+    : 'Absen manual oleh pelatih';
+
+  // Batch max 5 docs per writeBatch to stay well under Firestore's 20 existsAfter/get limit per batch
+  const CHUNK_SIZE = 5;
+  for (let i = 0; i < params.entries.length; i += CHUNK_SIZE) {
+    const chunk = params.entries.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    const payloads: Array<{ attId: string; data: Record<string, unknown> }> = [];
+
+    for (const entry of chunk) {
+      const attId = sanitizeDocId(`${params.scheduleId}__${entry.playerId}`, 'att');
+      const data = {
+        id: attId,
+        scheduleId: params.scheduleId,
+        playerId: entry.playerId,
+        status: entry.status,
+        method: 'manual',
+        sessionToken: null,
+        recordedBy: safeRecordedBy,
+        recordedAt,
+        notes: noteDate.slice(0, 250),
+      };
+      payloads.push({ attId, data });
+      batch.set(doc(db, 'attendance', attId), data);
+    }
+
+    try {
+      await batch.commit();
+    } catch {
+      await Promise.allSettled(
+        payloads.map((item) => setDoc(doc(db, 'attendance', item.attId), item.data))
+      );
+    }
+  }
+}
+
+export async function resetScheduleAttendance(attendanceIds: string[]): Promise<void> {
+  if (attendanceIds.length === 0) return;
+  const CHUNK_SIZE = 100;
+  for (let i = 0; i < attendanceIds.length; i += CHUNK_SIZE) {
+    const chunk = attendanceIds.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const attId of chunk) {
+      batch.delete(doc(db, 'attendance', attId));
+    }
+    await batch.commit();
+  }
 }
 
 // ---------- FUT EVALUATIONS ----------
@@ -3542,6 +3859,7 @@ export async function restoreFirestoreBackup(payload: Record<string, unknown>): 
       drills: Array.isArray(pr.drills) ? pr.drills.slice(0, 15) : [],
       createdBy: String(pr.createdBy || 'Pelatih').slice(0, 100),
       source: pr.source === 'ai' ? 'ai' : 'manual',
+      targetGroup: normalizeTargetGroup(pr.targetGroup),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -3568,6 +3886,7 @@ export async function restoreFirestoreBackup(payload: Record<string, unknown>): 
         ? String(s.status)
         : 'terjadwal',
       semester: String(s.semester || DEFAULT_SEMESTER).slice(0, 40),
+      targetGroup: normalizeTargetGroup(s.targetGroup),
       programId: s.programId ? sanitizeDocId(String(s.programId), 'prg') : null,
       activeSessionToken: null,
       sessionActivatedAt: null,

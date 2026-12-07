@@ -55,12 +55,14 @@ interface QrCameraScannerProps {
   onScan: (decodedText: string) => void;
   placeholder?: string;
   submitLabel?: string;
+  tall?: boolean;
 }
 
 export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
   onScan,
   placeholder = 'Masukkan kode sesi (mis. NDC-XXXXXX) atau NISN',
   submitLabel = 'Kirim Kode',
+  tall = false,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -220,11 +222,24 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
       )}
 
       {cameraActive && (
-        <div className="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 aspect-video max-h-[280px] flex items-center justify-center">
+        <div
+          className={`relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 w-full flex items-center justify-center ${
+            tall ? 'h-[430px] sm:h-[500px]' : 'h-[340px] sm:h-[380px]'
+          }`}
+        >
           <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
           <canvas ref={canvasRef} className="hidden" />
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="w-44 h-44 border-2 border-emerald-400 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.4)]" />
+            <div
+              className={`${
+                tall ? 'w-60 h-60 sm:w-64 sm:h-64' : 'w-52 h-52'
+              } border-2 border-emerald-400 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.4)]`}
+            />
+          </div>
+          <div className="pointer-events-none absolute bottom-3 left-3 right-3 text-center">
+            <span className="inline-block px-3 py-1 rounded-lg bg-slate-950/75 text-white text-[11px] font-medium">
+              Arahkan QR Code ke dalam kotak hijau
+            </span>
           </div>
         </div>
       )}

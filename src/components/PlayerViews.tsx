@@ -41,6 +41,7 @@ import {
 } from '../lib/firestoreStore';
 import { calculateFutOvr } from '../lib/futAttributes';
 import { compressImageFileToDataUrl } from '../lib/imageUtils';
+import { scheduleTargetLabel } from '../lib/coachOrder';
 
 export type PlayerTab = 'home' | 'attendance' | 'schedule' | 'report' | 'gallery' | 'coaches';
 
@@ -125,7 +126,14 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
     };
   }, [allPlayers, player.position]);
 
-  const activeSession = schedules.find((s) => s.status === 'berlangsung' && s.activeSessionToken);
+  const activeSession = schedules.find((s) => {
+    if (s.status !== 'berlangsung' || !s.activeSessionToken) return false;
+    const tg = s.targetGroup || 'all';
+    if (tg === 'gk') return player.position === 'GK';
+    if (tg === 'putra') return player.gender !== 'Putri';
+    if (tg === 'putri') return player.gender === 'Putri';
+    return true;
+  });
   const myActiveAttendance = activeSession
     ? attendance.find((a) => a.scheduleId === activeSession.id && a.playerId === player.id)
     : undefined;
@@ -728,8 +736,10 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
             <div key={s.id} className="bg-white border border-slate-200 rounded-2xl p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-xs font-medium text-slate-500">
-                    {s.date} · {s.startTime}–{s.endTime} WIB ·{' '}
+                  <div className="text-xs font-medium text-slate-500 flex flex-wrap items-center gap-1.5">
+                    <span>
+                      {s.date} · {s.startTime}–{s.endTime} WIB ·{' '}
+                    </span>
                     <span
                       className={`font-semibold ${
                         s.status === 'berlangsung'
@@ -743,6 +753,11 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
                     >
                       {s.status.toUpperCase()}
                     </span>
+                    {s.targetGroup && s.targetGroup !== 'all' && (
+                      <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-bold uppercase tracking-wider">
+                        {scheduleTargetLabel(s.targetGroup)}
+                      </span>
+                    )}
                   </div>
                   <h3 className="font-display font-bold text-base text-slate-900 mt-1">{s.title}</h3>
                 </div>

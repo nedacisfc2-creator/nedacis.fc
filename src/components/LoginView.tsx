@@ -553,7 +553,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
                         </div>
                         <button
                           type="button"
-                          onClick={() => signOut(auth)}
+                          onClick={() => {
+                            try {
+                              window.localStorage.removeItem('nedacis_admin_verified_uid');
+                            } catch {
+                              // ignore
+                            }
+                            void signOut(auth);
+                          }}
                           className="min-h-[34px] px-2.5 py-1 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-[11px] font-semibold text-slate-700 flex items-center gap-1 shrink-0"
                         >
                           <LogOut className="w-3.5 h-3.5" />

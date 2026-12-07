@@ -9,15 +9,26 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { Shield } from 'lucide-react';
 import type {
   ActivityType,
   ClubSettings,
+  CoachSpecialty,
   DrillPhase,
   Player,
+  ScheduleTargetGroup,
   SkillEvaluation,
   TrainingDrill,
   TrainingProgram,
+  UserRole,
 } from '../types';
+import {
+  canManageGkSchedules,
+  canManageTeamSchedules,
+  coachTeamScope,
+  isAssistantSpecialty,
+  scheduleTargetLabel,
+} from '../lib/coachOrder';
 import {
   convertProgramToSchedule,
   createTrainingProgram,
@@ -32,6 +43,8 @@ interface TrainingProgramStudioProps {
   currentSemester: string;
   actorName: string;
   clubSettings: ClubSettings;
+  role?: UserRole;
+  coachSpecialty?: CoachSpecialty;
   onFeedback: (msg: string, isError?: boolean) => void;
   onScheduleCreated?: () => void;
 }
@@ -44,6 +57,77 @@ const PHASES: DrillPhase[] = [
   'Pendinginan',
 ];
 
+const GK_ATTR_LABELS: Record<'pac' | 'sho' | 'pas' | 'dri' | 'def' | 'phy', string> = {
+  pac: 'DIV',
+  sho: 'HAN',
+  pas: 'KIC',
+  dri: 'REF',
+  def: 'SPD',
+  phy: 'POS',
+};
+
+const GK_DEFAULT_DRILLS: TrainingDrill[] = [
+  {
+    phase: 'Pemanasan',
+    title: 'Mobilitas Kiper, Footwork & Handling Bola',
+    durationMinutes: 20,
+    description: 'Peregangan bahu-pinggul, kelincahan ladder/cone, serta tangkapan bola datar dan setinggi dada.',
+    coachingPoints: 'Posisi siap rendah, tangan membentuk W saat menangkap bola.',
+  },
+  {
+    phase: 'Inti Teknik',
+    title: 'Block & Split Save 1v1 Penjaga Gawang',
+    durationMinutes: 35,
+    description: 'Simulasi penutupan sudut tembakan pivot/flank dari jarak dekat menggunakan teknik split save dan block badan.',
+    coachingPoints: 'Jaga keseimbangan dan jangan menjatuhkan badan terlalu cepat.',
+  },
+  {
+    phase: 'Taktik & Sistem',
+    title: 'Reaksi Refleks & Distribusi Serangan Balik',
+    durationMinutes: 25,
+    description: 'Tangkapan bola pantul beruntun diikuti lemparan cepat (throw) atau tendangan terarah (KIC) ke flank.',
+    coachingPoints: 'Pandangan langsung mengarah ke target transisi usai bola diamankan.',
+  },
+  {
+    phase: 'Pendinginan',
+    title: 'Pendinginan Bahu/Tungkai & Evaluasi Kiper',
+    durationMinutes: 15,
+    description: 'Peregangan statis otot lengan, punggung, dan paha serta review teknik penyelamatan.',
+    coachingPoints: 'Catat sudut lemah dan akurasi distribusi.',
+  },
+];
+
+const OUTFIELD_DEFAULT_DRILLS: TrainingDrill[] = [
+  {
+    phase: 'Pemanasan',
+    title: 'Mobilitas Dinamis & Rondo 4v1',
+    durationMinutes: 20,
+    description: 'Jogging ringan, peregangan dinamis, dan rondo 2 sentuhan dengan kontrol sol.',
+    coachingPoints: 'Posisi tubuh terbuka dan komunikasi cepat.',
+  },
+  {
+    phase: 'Inti Teknik',
+    title: 'Passing Segitiga & Pergerakan Support',
+    durationMinutes: 35,
+    description: 'Latihan umpan datar dan wall-pass berkelanjutan.',
+    coachingPoints: 'Akurasi umpan ke kaki terjauh rekan.',
+  },
+  {
+    phase: 'Game Situasional',
+    title: 'Small-Sided Game 4v4 + Kiper',
+    durationMinutes: 45,
+    description: 'Permainan tempo tinggi dengan fokus transisi bertahan.',
+    coachingPoints: 'Pressing 5 detik setelah kehilangan bola.',
+  },
+  {
+    phase: 'Pendinginan',
+    title: 'Static Stretching & Evaluasi',
+    durationMinutes: 20,
+    description: 'Pendinginan menyeluruh dan review poin latihan.',
+    coachingPoints: 'Hidrasi dan pemulihan otot.',
+  },
+];
+
 export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
   programs,
   players,
@@ -51,59 +135,50 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
   currentSemester,
   actorName,
   clubSettings,
+  role = 'admin',
+  coachSpecialty,
   onFeedback,
   onScheduleCreated,
 }) => {
+  const isGkCoach = role === 'coach' && coachSpecialty === 'gk';
+  const isAssistant = role === 'coach' && isAssistantSpecialty(coachSpecialty);
+  const canScheduleFromProgram =
+    canManageTeamSchedules(role, coachSpecialty) || canManageGkSchedules(role, coachSpecialty);
+  const defaultTargetGroup: ScheduleTargetGroup = isGkCoach ? 'gk' : coachTeamScope(coachSpecialty);
+
   const [mode, setMode] = useState<'list' | 'ai' | 'manual'>('list');
+  const [programFilter, setProgramFilter] = useState<'all' | 'gk'>(isGkCoach ? 'gk' : 'all');
   const [expandedId, setExpandedId] = useState<string | null>(programs[0]?.id || null);
 
   // AI Form state
-  const [aiGoal, setAiGoal] = useState('Tingkatkan atribut terendah skuad secara berkelanjutan');
+  const [aiGoal, setAiGoal] = useState(
+    isGkCoach
+      ? 'Tingkatkan atribut terendah penjaga gawang (DIV, HAN, KIC, REF, SPD, POS) secara berkelanjutan'
+      : 'Tingkatkan atribut terendah skuad secara berkelanjutan'
+  );
   const [aiLevel, setAiLevel] = useState<'Dasar' | 'Menengah' | 'Kompetitif'>('Menengah');
-  const [aiDuration, setAiDuration] = useState(120);
+  const [aiDuration, setAiDuration] = useState(isGkCoach ? 95 : 120);
   const [aiNotes, setAiNotes] = useState('');
   const [generatingAi, setGeneratingAi] = useState(false);
 
   // Program Draft / Manual Editor state
   const [title, setTitle] = useState('');
   const [focusArea, setFocusArea] = useState('');
-  const [targetAttributes, setTargetAttributes] = useState<string[]>(['PAS', 'DRI']);
+  const [targetAttributes, setTargetAttributes] = useState<string[]>(isGkCoach ? ['REF', 'POS'] : ['PAS', 'DRI']);
+  const [targetGroup, setTargetGroup] = useState<ScheduleTargetGroup>(defaultTargetGroup);
   const [level, setLevel] = useState<'Dasar' | 'Menengah' | 'Kompetitif'>('Menengah');
-  const [durationMinutes, setDurationMinutes] = useState(120);
-  const [equipment, setEquipment] = useState('Cone, bola futsal ukuran 4, rompi latihan, peluit');
+  const [durationMinutes, setDurationMinutes] = useState(isGkCoach ? 95 : 120);
+  const [equipment, setEquipment] = useState(
+    isGkCoach
+      ? 'Sarung tangan kiper, bola futsal ukuran 4, cone, hurdle/tangga ketangkasan, peluit'
+      : 'Cone, bola futsal ukuran 4, rompi latihan, peluit'
+  );
   const [objective, setObjective] = useState('');
   const [progressionNote, setProgressionNote] = useState('');
   const [source, setSource] = useState<'manual' | 'ai'>('manual');
-  const [drills, setDrills] = useState<TrainingDrill[]>([
-    {
-      phase: 'Pemanasan',
-      title: 'Mobilitas Dinamis & Rondo 4v1',
-      durationMinutes: 20,
-      description: 'Jogging ringan, peregangan dinamis, dan rondo 2 sentuhan dengan kontrol sol.',
-      coachingPoints: 'Posisi tubuh terbuka dan komunikasi cepat.',
-    },
-    {
-      phase: 'Inti Teknik',
-      title: 'Passing Segitiga & Pergerakan Support',
-      durationMinutes: 35,
-      description: 'Latihan umpan datar dan wall-pass berkelanjutan.',
-      coachingPoints: 'Akurasi umpan ke kaki terjauh rekan.',
-    },
-    {
-      phase: 'Game Situasional',
-      title: 'Small-Sided Game 4v4 + Kiper',
-      durationMinutes: 45,
-      description: 'Permainan tempo tinggi dengan fokus transisi bertahan.',
-      coachingPoints: 'Pressing 5 detik setelah kehilangan bola.',
-    },
-    {
-      phase: 'Pendinginan',
-      title: 'Static Stretching & Evaluasi',
-      durationMinutes: 20,
-      description: 'Pendinginan menyeluruh dan review poin latihan.',
-      coachingPoints: 'Hidrasi dan pemulihan otot.',
-    },
-  ]);
+  const [drills, setDrills] = useState<TrainingDrill[]>(
+    isGkCoach ? GK_DEFAULT_DRILLS : OUTFIELD_DEFAULT_DRILLS
+  );
   const [saving, setSaving] = useState(false);
 
   // Convert-to-schedule modal state
@@ -113,21 +188,33 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
   const [schEnd, setSchEnd] = useState('17:30');
   const [schLocation, setSchLocation] = useState(`Lapangan Futsal ${clubSettings.schoolName}`);
   const [schType, setSchType] = useState<ActivityType>('latihan_rutin');
+  const [schTargetGroup, setSchTargetGroup] = useState<ScheduleTargetGroup>(defaultTargetGroup);
   const [repeatWeeks, setRepeatWeeks] = useState(1);
   const [converting, setConverting] = useState(false);
 
+  const effectiveTargetGroup: ScheduleTargetGroup = isGkCoach ? 'gk' : targetGroup;
+
   // Compute squad weakest attribute for coach hint
   const squadAvgHint = (() => {
-    const active = players.filter((p) => p.status === 'aktif');
-    if (active.length === 0) return null;
+    const activeBase = players.filter((p) => p.status === 'aktif');
+    const active = isGkCoach
+      ? activeBase.filter((p) => p.position === 'GK')
+      : activeBase;
+    const pool = active.length > 0 ? active : players;
+    if (pool.length === 0) return null;
     const keys = ['pac', 'sho', 'pas', 'dri', 'def', 'phy'] as const;
     const avgs = keys.map((k) => ({
-      key: k.toUpperCase(),
-      val: Math.round(active.reduce((s, p) => s + p.stats[k], 0) / active.length),
+      key: isGkCoach ? GK_ATTR_LABELS[k] : k.toUpperCase(),
+      val: Math.round(pool.reduce((s, p) => s + p.stats[k], 0) / pool.length),
     }));
     avgs.sort((a, b) => a.val - b.val);
     return avgs;
   })();
+
+  const displayedPrograms =
+    isGkCoach && programFilter === 'gk'
+      ? programs.filter((p) => p.targetGroup === 'gk')
+      : programs;
 
   const handleGenerateAi = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,6 +227,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
         level: aiLevel,
         durationMinutes: aiDuration,
         specialNotes: aiNotes,
+        targetFocus: isGkCoach ? 'gk' : effectiveTargetGroup,
         players,
         recentPrograms: programs,
         recentEvaluations: evaluations,
@@ -153,6 +241,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
       setObjective(d.objective);
       setProgressionNote(d.progressionNote);
       setDrills(d.drills);
+      if (isGkCoach) setTargetGroup('gk');
       setSource('ai');
       setMode('manual');
       onFeedback('Program latihan profesional berhasil disusun AI! Silakan tinjau dan simpan.');
@@ -179,6 +268,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
         drills,
         createdBy: actorName,
         source,
+        targetGroup: effectiveTargetGroup,
       });
       setMode('list');
       setExpandedId(saved.id);
@@ -192,8 +282,9 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
 
   const handleConvertToSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!scheduleProgram) return;
+    if (!scheduleProgram || !canScheduleFromProgram) return;
     setConverting(true);
+    const chosenGroup: ScheduleTargetGroup = isGkCoach ? 'gk' : schTargetGroup;
     try {
       await convertProgramToSchedule(scheduleProgram, {
         date: schDate,
@@ -204,6 +295,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
         coachName: actorName,
         semester: currentSemester,
         repeatWeeks,
+        targetGroup: chosenGroup,
       });
       setScheduleProgram(null);
       onFeedback(
@@ -225,10 +317,16 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
       <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h2 className="font-display font-bold text-xl text-slate-900">
-            Program & Materi Latihan Berkelanjutan
+            {isGkCoach
+              ? 'Program & Materi Latihan Penjaga Gawang (GK)'
+              : 'Program & Materi Latihan Berkelanjutan'}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Susun materi latihan secara manual atau dengan asisten AI berdasarkan profil FUT skuad, lalu jadikan jadwal rutin & berkala
+            {isGkCoach
+              ? 'Materi latihan manual & AI disesuaikan khusus teknik kiper (Diving, Handling, Kicking, Reflexes, Speed, Positioning) dan jadwal khusus GK.'
+              : isAssistant
+                ? 'Susun materi latihan secara manual atau dengan asisten AI berdasarkan profil FUT skuad (penjadwalan dilakukan oleh Pelatih Tim).'
+                : 'Susun materi latihan secara manual atau dengan asisten AI berdasarkan profil FUT skuad, lalu jadikan jadwal rutin & berkala'}
           </p>
         </div>
 
@@ -240,7 +338,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
               mode === 'list' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-300'
             }`}
           >
-            Daftar Program ({programs.length})
+            Daftar Program ({displayedPrograms.length})
           </button>
           <button
             type="button"
@@ -250,6 +348,15 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
               setFocusArea('');
               setObjective('');
               setProgressionNote('');
+              setTargetAttributes(isGkCoach ? ['REF', 'POS'] : ['PAS', 'DRI']);
+              setTargetGroup(defaultTargetGroup);
+              setEquipment(
+                isGkCoach
+                  ? 'Sarung tangan kiper, bola futsal ukuran 4, cone, hurdle/tangga ketangkasan, peluit'
+                  : 'Cone, bola futsal ukuran 4, rompi latihan, peluit'
+              );
+              setDrills(isGkCoach ? GK_DEFAULT_DRILLS : OUTFIELD_DEFAULT_DRILLS);
+              setDurationMinutes(isGkCoach ? 95 : 120);
               setMode('manual');
             }}
             className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${
@@ -271,10 +378,21 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
             }`}
           >
             <Sparkles className="w-4 h-4" />
-            <span>Susun dengan AI</span>
+            <span>{isGkCoach ? 'Susun Program Kiper AI' : 'Susun dengan AI'}</span>
           </button>
         </div>
       </div>
+
+      {(isGkCoach || isAssistant) && (
+        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-center gap-3 text-xs text-amber-950 font-medium">
+          <Shield className="w-4 h-4 text-amber-700 shrink-0" />
+          <span>
+            {isGkCoach
+              ? 'Mode Pelatih Penjaga Gawang (GK): Program latihan dan generator AI otomatis berfokus pada teknik kiper dan hanya dapat dijadwalkan untuk sesi khusus Penjaga Gawang.'
+              : 'Mode Asisten Pelatih: Anda dapat merancang, menyimpan, dan menyusun program latihan manual maupun dengan AI. Pembuatan jadwal ke kalender tim dikelola oleh Pelatih Tim Putra/Putri.'}
+          </span>
+        </div>
+      )}
 
       {/* Squad Readiness Snapshot for Coach */}
       {squadAvgHint && (
@@ -307,22 +425,32 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
           <div>
             <h3 className="font-display font-bold text-lg text-slate-900 flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-emerald-600" />
-              <span>Asisten AI Direktur Teknik Futsal</span>
+              <span>{isGkCoach ? 'Asisten AI Pelatih Spesialis Penjaga Gawang' : 'Asisten AI Direktur Teknik Futsal'}</span>
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              AI membaca statistik FUT seluruh pemain, evaluasi pertandingan terakhir, serta {programs.length} program latihan sebelumnya agar materi berkesinambungan dengan standar kepelatihan profesional.
+              {isGkCoach
+                ? `AI membaca profil statistik kiper (DIV, HAN, KIC, REF, SPD, POS), evaluasi terakhir, serta ${programs.length} program sebelumnya untuk menyusun drill khusus Penjaga Gawang.`
+                : `AI membaca statistik FUT seluruh pemain, evaluasi pertandingan terakhir, serta ${programs.length} program latihan sebelumnya agar materi berkesinambungan dengan standar kepelatihan profesional.`}
             </p>
           </div>
 
           <div className="space-y-3">
             <label className="block text-xs font-semibold text-slate-700">Pilih Cepat atau Tulis Fokus Latihan</label>
             <div className="flex flex-wrap gap-2">
-              {[
-                'Tingkatkan atribut terendah skuad secara berkelanjutan',
-                'Pola rotasi Diamond 1-2-1 dan akurasi passing pendek',
-                'Transisi cepat bertahan ke menyerang & finishing tiang kedua',
-                'Daya tahan fisik, pressing tinggi, dan set-piece kick-in',
-              ].map((preset) => (
+              {(isGkCoach
+                ? [
+                    'Tingkatkan atribut terendah penjaga gawang (DIV, HAN, KIC, REF, SPD, POS) secara berkelanjutan',
+                    'Teknik dasar diving, split save 1v1, dan penutupan sudut sempit',
+                    'Reaksi refleks jarak dekat, handling bola atas, dan tangkapan rendah',
+                    'Distribusi bola cepat lemparan jauh & akurasi tendangan kiper (KIC)',
+                  ]
+                : [
+                    'Tingkatkan atribut terendah skuad secara berkelanjutan',
+                    'Pola rotasi Diamond 1-2-1 dan akurasi passing pendek',
+                    'Transisi cepat bertahan ke menyerang & finishing tiang kedua',
+                    'Daya tahan fisik, pressing tinggi, dan set-piece kick-in',
+                  ]
+              ).map((preset) => (
                 <button
                   key={preset}
                   type="button"
@@ -469,10 +597,35 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
               </div>
             </div>
 
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Target Atribut FUT</label>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Sasaran Kelompok Latihan</label>
+              {isGkCoach ? (
+                <div className="min-h-[44px] px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-950 flex items-center">
+                  Khusus Penjaga Gawang (GK)
+                </div>
+              ) : (
+                <select
+                  value={targetGroup}
+                  onChange={(e) => setTargetGroup(e.target.value as ScheduleTargetGroup)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                >
+                  <option value="all">Seluruh Tim (Putra & Putri)</option>
+                  <option value="putra">Khusus Tim Putra</option>
+                  <option value="putri">Khusus Tim Putri</option>
+                  <option value="gk">Khusus Penjaga Gawang (GK)</option>
+                </select>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {isGkCoach ? 'Target Atribut Kiper (FUT GK)' : 'Target Atribut FUT'}
+              </label>
               <div className="flex flex-wrap gap-2">
-                {['PAC', 'SHO', 'PAS', 'DRI', 'DEF', 'PHY'].map((attr) => {
+                {(isGkCoach
+                  ? ['DIV', 'HAN', 'KIC', 'REF', 'SPD', 'POS']
+                  : ['PAC', 'SHO', 'PAS', 'DRI', 'DEF', 'PHY']
+                ).map((attr) => {
                   const selected = targetAttributes.includes(attr);
                   return (
                     <button
@@ -653,61 +806,122 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
       {/* Program List */}
       {mode === 'list' && (
         <div className="space-y-4">
-          {programs.map((prg) => {
-            const expanded = expandedId === prg.id;
-            return (
-              <div key={prg.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-                <div className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
-                      <span className={prg.source === 'ai' ? 'text-emerald-700 font-bold' : 'font-semibold text-slate-700'}>
-                        {prg.source === 'ai' ? 'DISUSUN AI' : 'MANUAL PELATIH'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>Level {prg.level}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">{prg.durationMinutes} Menit</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono font-bold text-slate-700">
-                        Target: {prg.targetAttributes.join(', ')}
-                      </span>
-                    </div>
-                    <h3 className="font-display font-bold text-lg text-slate-900 mt-1">{prg.title}</h3>
-                    <p className="text-xs text-slate-600 mt-0.5">{prg.focusArea}</p>
-                  </div>
+          {isGkCoach && (
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-2xl px-4 py-3">
+              <div className="text-xs font-semibold text-slate-700">
+                Tampilan Program Latihan Kiper:
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setProgramFilter('gk')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                    programFilter === 'gk'
+                      ? 'bg-amber-500 text-slate-950 border-amber-500'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  Khusus Kiper (GK)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProgramFilter('all')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                    programFilter === 'all'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  Semua Program ({programs.length})
+                </button>
+              </div>
+            </div>
+          )}
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScheduleProgram(prg);
-                        setSchLocation(`Lapangan Futsal ${clubSettings.schoolName}`);
-                      }}
-                      className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
-                    >
-                      <CalendarPlus className="w-4 h-4" />
-                      <span>Jadikan Jadwal</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setExpandedId(expanded ? null : prg.id)}
-                      className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1"
-                    >
-                      <span>{expanded ? 'Tutup Detail' : 'Lihat Drill'}</span>
-                      {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await deleteTrainingProgram(prg.id);
-                        onFeedback('Program latihan dihapus.');
-                      }}
-                      className="p-2.5 rounded-xl border border-slate-200 hover:bg-rose-50 text-rose-600"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+          {displayedPrograms.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
+              {isGkCoach
+                ? 'Belum ada program khusus Penjaga Gawang (GK). Klik "Buat Manual" atau "Susun Program Kiper AI" di atas.'
+                : 'Belum ada program latihan tersimpan.'}
+            </div>
+          ) : (
+            displayedPrograms.map((prg) => {
+              const expanded = expandedId === prg.id;
+              const canScheduleThisProgram =
+                canScheduleFromProgram && (!isGkCoach || prg.targetGroup === 'gk');
+              const canDeleteThisProgram = !isGkCoach || prg.targetGroup === 'gk';
+              return (
+                <div key={prg.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                  <div className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                        <span className={prg.source === 'ai' ? 'text-emerald-700 font-bold' : 'font-semibold text-slate-700'}>
+                          {prg.source === 'ai' ? 'DISUSUN AI' : 'MANUAL PELATIH'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
+                            prg.targetGroup === 'gk'
+                              ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                              : prg.targetGroup === 'putri'
+                                ? 'bg-rose-100 text-rose-900 border border-rose-300'
+                                : prg.targetGroup === 'putra'
+                                  ? 'bg-sky-100 text-sky-900 border border-sky-300'
+                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
+                          }`}
+                        >
+                          {scheduleTargetLabel(prg.targetGroup)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>Level {prg.level}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">{prg.durationMinutes} Menit</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono font-bold text-slate-700">
+                          Target: {prg.targetAttributes.join(', ')}
+                        </span>
+                      </div>
+                      <h3 className="font-display font-bold text-lg text-slate-900 mt-1">{prg.title}</h3>
+                      <p className="text-xs text-slate-600 mt-0.5">{prg.focusArea}</p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {canScheduleThisProgram && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScheduleProgram(prg);
+                            setSchTargetGroup(isGkCoach ? 'gk' : prg.targetGroup || defaultTargetGroup);
+                            setSchLocation(`Lapangan Futsal ${clubSettings.schoolName}`);
+                          }}
+                          className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                        >
+                          <CalendarPlus className="w-4 h-4" />
+                          <span>{isGkCoach ? 'Jadwalkan Khusus GK' : 'Jadikan Jadwal'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setExpandedId(expanded ? null : prg.id)}
+                        className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1"
+                      >
+                        <span>{expanded ? 'Tutup Detail' : 'Lihat Drill'}</span>
+                        {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                      </button>
+                      {canDeleteThisProgram && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await deleteTrainingProgram(prg.id);
+                            onFeedback('Program latihan dihapus.');
+                          }}
+                          className="p-2.5 rounded-xl border border-slate-200 hover:bg-rose-50 text-rose-600"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
 
                 {expanded && (
                   <div className="px-5 pb-5 pt-3 border-t border-slate-100 space-y-4 bg-slate-50/60">
@@ -755,7 +969,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
                 )}
               </div>
             );
-          })}
+          }))}
         </div>
       )}
 
@@ -813,6 +1027,25 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
                   onChange={(e) => setSchLocation(e.target.value)}
                   className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Sasaran Jadwal Latihan</label>
+                {isGkCoach ? (
+                  <div className="min-h-[42px] px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-950 flex items-center">
+                    Khusus Penjaga Gawang (GK)
+                  </div>
+                ) : (
+                  <select
+                    value={schTargetGroup}
+                    onChange={(e) => setSchTargetGroup(e.target.value as ScheduleTargetGroup)}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-xs font-medium bg-white"
+                  >
+                    <option value="all">Seluruh Tim (Putra & Putri)</option>
+                    <option value="putra">Khusus Tim Putra</option>
+                    <option value="putri">Khusus Tim Putri</option>
+                    <option value="gk">Khusus Penjaga Gawang (GK)</option>
+                  </select>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Jenis Kegiatan</label>

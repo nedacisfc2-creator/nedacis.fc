@@ -310,10 +310,10 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
             Tim Kepelatihan · {clubSettings.teamName}
           </div>
           <h2 className="font-display font-extrabold text-2xl sm:text-3xl mt-1">
-            Biodata & Profil Pelatih
+            Biodata Pembina &amp; Tim Pelatih
           </h2>
           <p className="text-xs sm:text-sm text-slate-300 mt-1">
-            Rekam jejak bermain, pengalaman melatih, lisensi kepelatihan, serta dokumentasi kegiatan pelatih {clubSettings.schoolName}.
+            Profil Pembina ekstrakurikuler, rekam jejak bermain, pengalaman melatih, lisensi kepelatihan, serta dokumentasi kegiatan pelatih {clubSettings.schoolName}.
           </p>
         </div>
         {canEdit && onOpenAdminCoaches ? (
@@ -323,7 +323,7 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
             className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
           >
             <Pencil className="w-4 h-4" />
-            <span>Edit Biodata Pelatih di Admin</span>
+            <span>Edit Pelatih &amp; Pembina di Admin</span>
           </button>
         ) : myCoach ? (
           <button
@@ -335,6 +335,75 @@ export const CoachBiodataView: React.FC<CoachBiodataViewProps> = ({
             <span>{editingSelf ? 'Tutup Form Edit' : 'Edit Biodata Saya'}</span>
           </button>
         ) : null}
+      </div>
+
+      {/* Biodata Pembina Ekstrakurikuler Card */}
+      <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-xs">
+        <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-emerald-950 px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-amber-300">
+            <Award className="w-4 h-4" />
+            <span>Biodata Pembina Ekstrakurikuler</span>
+          </div>
+          {canEdit && onOpenAdminCoaches && (
+            <button
+              type="button"
+              onClick={onOpenAdminCoaches}
+              className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Edit Pembina</span>
+            </button>
+          )}
+        </div>
+        <div className="p-5 sm:p-6 flex flex-col md:flex-row gap-5 items-start">
+          <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-slate-200 bg-slate-900 shrink-0 shadow-xs">
+            <img
+              src={
+                clubSettings.advisorPhotoUrl ||
+                '/src/assets/images/coach_avatar_default_1796372632400.jpg'
+              }
+              alt={clubSettings.advisorName || 'Pembina Ekstrakurikuler'}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-top"
+            />
+          </div>
+          <div className="flex-1 min-w-0 space-y-2.5">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display font-extrabold text-xl text-slate-900">
+                  {clubSettings.advisorName || 'Pembina Ekstrakurikuler'}
+                </h3>
+                <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+                  {clubSettings.advisorTitle || 'Pembina Ekstrakurikuler Futsal'}
+                </span>
+              </div>
+              {clubSettings.advisorNip && (
+                <div className="text-xs font-mono text-slate-500 mt-1">
+                  {clubSettings.advisorNip} · {clubSettings.schoolName}
+                </div>
+              )}
+            </div>
+            <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+              {clubSettings.advisorBio ||
+                `Pembina resmi ekstrakurikuler futsal ${clubSettings.teamName} di ${clubSettings.schoolName} yang mengoordinasikan pembinaan karakter, administrasi kesiswaan, dan supervisi kegiatan tim putra maupun putri.`}
+            </p>
+            {clubSettings.advisorHistory && clubSettings.advisorHistory.length > 0 && (
+              <div className="pt-2 border-t border-slate-100">
+                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                  Riwayat Pembinaan &amp; Tugas
+                </div>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {clubSettings.advisorHistory.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2 text-xs text-slate-700">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 mt-1.5 shrink-0" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Self-Service Coach Profile Editor (for logged-in Coach) */}

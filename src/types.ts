@@ -18,6 +18,11 @@ export interface ClubSettings {
   tagline: string;
   schoolAddress: string;
   advisorName: string;
+  advisorNip?: string;
+  advisorTitle?: string;
+  advisorPhotoUrl?: string;
+  advisorBio?: string;
+  advisorHistory?: string[];
   headCoachTitle: string;
   logoUrl: string;
   heroImageUrl: string;
@@ -50,7 +55,8 @@ export interface Player {
   updatedAt: string;
 }
 
-export type CoachSpecialty = 'putra' | 'putri' | 'gk' | 'all';
+export type CoachSpecialty = 'putra' | 'putri' | 'asisten_putra' | 'asisten_putri' | 'gk' | 'all';
+export type ScheduleTargetGroup = 'all' | 'putra' | 'putri' | 'gk';
 
 export interface CoachActivityPhoto {
   id: string;
@@ -104,6 +110,7 @@ export interface TrainingSchedule {
   notes: string;
   status: ScheduleStatus;
   semester: string;
+  targetGroup?: ScheduleTargetGroup;
   programId?: string | null;
   activeSessionToken: string | null;
   sessionActivatedAt: string | null;
@@ -134,6 +141,7 @@ export interface TrainingProgram {
   drills: TrainingDrill[];
   createdBy: string;
   source: 'manual' | 'ai';
+  targetGroup?: ScheduleTargetGroup;
   createdAt: string;
   updatedAt: string;
 }

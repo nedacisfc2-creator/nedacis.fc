@@ -12,6 +12,7 @@ import type {
   TrainingSchedule,
 } from '../types';
 import { getFutAttributesForPosition } from './futAttributes';
+import { sortCoaches } from './coachOrder';
 
 const PEMBINA_NAME = 'Galih Cipta Setia, S.Pd.';
 const PEMBINA_NIP = 'NIP. 19890526 202221 1 006';
@@ -82,17 +83,30 @@ async function loadLogoPngDataUrl(logoUrl?: string): Promise<string | null> {
   return null;
 }
 
-function coachRoleTitleFromSpecialty(specialty?: CoachSpecialty): string {
-  switch (specialty) {
-    case 'putra':
-      return 'Pelatih Tim Putra';
-    case 'putri':
-      return 'Pelatih Tim Putri';
-    case 'gk':
-      return 'Pelatih Penjaga Gawang';
-    default:
-      return '';
-  }
+function resolvePembinaMeta(clubSettings?: ClubSettings): {
+  title: string;
+  name: string;
+  nip: string;
+} {
+  const rawName = (clubSettings?.advisorName || '').trim();
+  const name =
+    rawName && rawName !== 'Pembina Ekstrakurikuler Futsal' ? rawName : PEMBINA_NAME;
+  const nip = (clubSettings?.advisorNip || '').trim() || PEMBINA_NIP;
+  const title = (clubSettings?.advisorTitle || '').trim() || 'Pembina Ekstrakurikuler';
+  return { title, name, nip };
+}
+
+function findTeamCoachFromBiodata(
+  team: 'putra' | 'putri',
+  coaches?: Coach[]
+): Coach | undefined {
+  if (!coaches || coaches.length === 0) return undefined;
+  const sorted = sortCoaches(coaches);
+  const matchesTeam = (c: Coach) =>
+    team === 'putri'
+      ? c.specialty === 'putri'
+      : c.specialty === 'putra' || c.specialty === 'all';
+  return sorted.find((c) => c.active !== false && matchesTeam(c)) || sorted.find(matchesTeam);
 }
 
 function resolveCoachSignatureForReport(
@@ -101,29 +115,24 @@ function resolveCoachSignatureForReport(
   coaches?: Coach[],
   clubSettings?: ClubSettings
 ): { title: string; name: string } {
-  const rawCoachName = (report.coachName || '').trim();
-  const matchedCoach = coaches?.find(
-    (c) => c.name.trim().toLowerCase() === rawCoachName.toLowerCase()
-  );
-
-  let title = coachRoleTitleFromSpecialty(matchedCoach?.specialty);
-  if (!title) {
-    if (player.position === 'GK') {
-      title = 'Pelatih Penjaga Gawang';
-    } else if (player.gender === 'Putri') {
-      title = 'Pelatih Tim Putri';
-    } else {
-      title = 'Pelatih Tim Putra';
-    }
-  }
+  const team: 'putra' | 'putri' = player.gender === 'Putri' ? 'putri' : 'putra';
+  const biodataCoach = findTeamCoachFromBiodata(team, coaches);
+  const title = team === 'putri' ? 'Pelatih Tim Putri' : 'Pelatih Tim Putra';
+  const rawReportCoach = (report.coachName || '').trim();
+  const safeReportCoach =
+    rawReportCoach && rawReportCoach !== 'Administrator' ? rawReportCoach : '';
 
   return {
     title,
-    name: rawCoachName || matchedCoach?.name || clubSettings?.headCoachTitle || 'Pelatih Ekstrakurikuler Futsal',
+    name:
+      biodataCoach?.name?.trim() ||
+      safeReportCoach ||
+      clubSettings?.headCoachTitle ||
+      'Pelatih Ekstrakurikuler Futsal',
   };
 }
 
-function resolveCoachSignatureForCollective(
+function resolveCoachSignaturesForCollective(
   semester: string,
   players: Player[],
   reports: SemesterReport[],
@@ -133,67 +142,71 @@ function resolveCoachSignatureForCollective(
     actorName?: string;
     clubSettings?: ClubSettings;
   }
-): { title: string; name: string } {
+): Array<{ title: string; name: string }> {
+  const putraCoach = findTeamCoachFromBiodata('putra', options?.coaches);
+  const putriCoach = findTeamCoachFromBiodata('putri', options?.coaches);
   const semesterReports = reports.filter(
     (r) => r.semester === semester && players.some((p) => p.id === r.playerId)
   );
-  const directTitle = coachRoleTitleFromSpecialty(options?.coachSpecialty);
-  if (directTitle) {
-    const matchedBySpecialty = options?.coaches?.find(
-      (c) => c.specialty === options?.coachSpecialty
-    );
-    const coachNameFromReport = semesterReports.find((r) => r.coachName)?.coachName;
-    return {
-      title: directTitle,
-      name:
-        (options?.actorName && options.actorName !== 'Administrator'
-          ? options.actorName
-          : undefined) ||
-        coachNameFromReport ||
-        matchedBySpecialty?.name ||
-        'Pelatih Ekstrakurikuler',
-    };
-  }
-
-  const counts = new Map<string, number>();
-  for (const r of semesterReports) {
-    const cname = (r.coachName || '').trim();
-    if (cname && cname !== 'Administrator') {
-      counts.set(cname, (counts.get(cname) || 0) + 1);
-    }
-  }
-  let topCoachName = '';
-  let topCount = 0;
-  for (const [cname, cnt] of counts.entries()) {
-    if (cnt > topCount) {
-      topCoachName = cname;
-      topCount = cnt;
-    }
-  }
-
-  const matchedCoach = topCoachName
-    ? options?.coaches?.find((c) => c.name.trim().toLowerCase() === topCoachName.toLowerCase())
-    : undefined;
-
-  let title = coachRoleTitleFromSpecialty(matchedCoach?.specialty);
-  if (!title) {
-    const allGk = players.length > 0 && players.every((p) => p.position === 'GK');
-    const allPutri = players.length > 0 && players.every((p) => p.gender === 'Putri');
-    const allPutra = players.length > 0 && players.every((p) => p.gender !== 'Putri');
-    if (allGk) title = 'Pelatih Penjaga Gawang';
-    else if (allPutri) title = 'Pelatih Tim Putri';
-    else if (allPutra) title = 'Pelatih Tim Putra';
-    else title = options?.clubSettings?.headCoachTitle || 'Pelatih Ekstrakurikuler Futsal';
-  }
-
-  return {
-    title,
-    name:
-      topCoachName ||
-      matchedCoach?.name ||
-      options?.actorName ||
-      '( ........................................ )',
+  const safeFallbackReportName = (gender?: PlayerGender): string => {
+    const match = semesterReports.find((r) => {
+      const p = players.find((pl) => pl.id === r.playerId);
+      const cname = (r.coachName || '').trim();
+      return cname && cname !== 'Administrator' && (!gender || p?.gender === gender);
+    });
+    if (match?.coachName) return match.coachName.trim();
+    const actor = (options?.actorName || '').trim();
+    return actor && actor !== 'Administrator' ? actor : '( ........................................ )';
   };
+
+  if (options?.coachSpecialty === 'putri') {
+    return [
+      {
+        title: 'Pelatih Tim Putri',
+        name: putriCoach?.name?.trim() || safeFallbackReportName('Putri'),
+      },
+    ];
+  }
+  if (options?.coachSpecialty === 'putra') {
+    return [
+      {
+        title: 'Pelatih Tim Putra',
+        name: putraCoach?.name?.trim() || safeFallbackReportName('Putra'),
+      },
+    ];
+  }
+
+  const hasPutra = players.some((p) => p.gender !== 'Putri');
+  const hasPutri = players.some((p) => p.gender === 'Putri');
+
+  if (hasPutra && hasPutri) {
+    return [
+      {
+        title: 'Pelatih Tim Putra',
+        name: putraCoach?.name?.trim() || safeFallbackReportName('Putra'),
+      },
+      {
+        title: 'Pelatih Tim Putri',
+        name: putriCoach?.name?.trim() || safeFallbackReportName('Putri'),
+      },
+    ];
+  }
+
+  if (hasPutri) {
+    return [
+      {
+        title: 'Pelatih Tim Putri',
+        name: putriCoach?.name?.trim() || safeFallbackReportName('Putri'),
+      },
+    ];
+  }
+
+  return [
+    {
+      title: 'Pelatih Tim Putra',
+      name: putraCoach?.name?.trim() || safeFallbackReportName('Putra'),
+    },
+  ];
 }
 
 export function genderLabel(gender: Player['gender']): string {
@@ -432,17 +445,18 @@ export async function downloadPlayerReportPdf(
     year: 'numeric',
   });
   const coachSig = resolveCoachSignatureForReport(player, report, coaches, clubSettings);
+  const pembina = resolvePembinaMeta(clubSettings);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
   doc.text('Mengetahui,', 20, sigY);
-  doc.text('Pembina Ekstrakurikuler', 20, sigY + 5.5);
+  doc.text(pembina.title, 20, sigY + 5.5);
   doc.setFont('helvetica', 'bold');
-  doc.text(PEMBINA_NAME, 20, sigY + 25);
+  doc.text(pembina.name, 20, sigY + 25);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.text(PEMBINA_NIP, 20, sigY + 30);
+  doc.text(pembina.nip, 20, sigY + 30);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
@@ -618,30 +632,47 @@ export async function downloadCollectiveReportPdf(
     sigY = 20;
   }
 
-  const coachSig = resolveCoachSignatureForCollective(semester, players, reports, {
+  const coachSigs = resolveCoachSignaturesForCollective(semester, players, reports, {
     coaches: options?.coaches,
     coachSpecialty: options?.coachSpecialty,
     actorName: options?.actorName,
     clubSettings,
   });
+  const pembina = resolvePembinaMeta(clubSettings);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
   doc.text('Mengetahui,', 22, sigY);
-  doc.text('Pembina Ekstrakurikuler', 22, sigY + 5.5);
+  doc.text(pembina.title, 22, sigY + 5.5);
   doc.setFont('helvetica', 'bold');
-  doc.text(PEMBINA_NAME, 22, sigY + 25);
+  doc.text(pembina.name, 22, sigY + 25);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.text(PEMBINA_NIP, 22, sigY + 30);
+  doc.text(pembina.nip, 22, sigY + 30);
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.text(`Ciamis, ${dateLabel}`, 205, sigY);
-  doc.text(coachSig.title, 205, sigY + 5.5);
-  doc.setFont('helvetica', 'bold');
-  doc.text(coachSig.name, 205, sigY + 25);
+  if (coachSigs.length >= 2) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text(coachSigs[0].title, 120, sigY + 5.5);
+    doc.setFont('helvetica', 'bold');
+    doc.text(coachSigs[0].name, 120, sigY + 25);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text(`Ciamis, ${dateLabel}`, 212, sigY);
+    doc.text(coachSigs[1].title, 212, sigY + 5.5);
+    doc.setFont('helvetica', 'bold');
+    doc.text(coachSigs[1].name, 212, sigY + 25);
+  } else {
+    const sig = coachSigs[0];
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text(`Ciamis, ${dateLabel}`, 205, sigY);
+    doc.text(sig.title, 205, sigY + 5.5);
+    doc.setFont('helvetica', 'bold');
+    doc.text(sig.name, 205, sigY + 25);
+  }
 
   const pageCount = doc.getNumberOfPages();
   for (let i = 1; i <= pageCount; i++) {

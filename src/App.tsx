@@ -33,8 +33,25 @@ import {
   unlinkAccount,
   type LiveStoreState,
 } from './lib/firestoreStore';
-import { coachSpecialtyLabel } from './lib/coachOrder';
+import { canInputReport, coachSpecialtyLabel, isAssistantSpecialty } from './lib/coachOrder';
 import type { SessionUser } from './types';
+
+const ADMIN_VERIFIED_UID_KEY = 'nedacis_admin_verified_uid';
+const STAFF_TAB_STORAGE_KEY = 'nedacis_staff_tab';
+const PLAYER_TAB_STORAGE_KEY = 'nedacis_player_tab';
+
+const VALID_PLAYER_TABS: PlayerTab[] = ['home', 'attendance', 'schedule', 'report', 'gallery', 'coaches'];
+const VALID_STAFF_TABS: StaffTab[] = ['overview', 'programs', 'fut', 'attendance', 'schedule', 'report', 'idcard', 'gallery', 'coaches', 'admin'];
+
+function readStoredTab<T extends string>(key: string, valid: readonly T[], fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const val = window.localStorage.getItem(key) as T | null;
+    return val && valid.includes(val) ? val : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function AppShell() {
   const [authReady, setAuthReady] = useState(false);
@@ -47,8 +64,12 @@ function AppShell() {
   const [dataLoaded, setDataLoaded] = useState(false);
 
   // Navigation & UI state
-  const [playerTab, setPlayerTab] = useState<PlayerTab>('home');
-  const [staffTab, setStaffTab] = useState<StaffTab>('overview');
+  const [playerTab, setPlayerTab] = useState<PlayerTab>(() =>
+    readStoredTab<PlayerTab>(PLAYER_TAB_STORAGE_KEY, VALID_PLAYER_TABS, 'home')
+  );
+  const [staffTab, setStaffTab] = useState<StaffTab>(() =>
+    readStoredTab<StaffTab>(STAFF_TAB_STORAGE_KEY, VALID_STAFF_TABS, 'overview')
+  );
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
@@ -57,6 +78,9 @@ function AppShell() {
   );
 
   const toastTimerRef = useRef<number | null>(null);
+  const activeUnsubRef = useRef<(() => void) | null>(null);
+  const authEpochRef = useRef(0);
+  const isLoggingOutRef = useRef(false);
 
   const showToast = useCallback((msg: string, isError = false) => {
     setToast({ msg, isError });
@@ -66,11 +90,77 @@ function AppShell() {
     }, 3800);
   }, []);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STAFF_TAB_STORAGE_KEY, staffTab);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [staffTab]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PLAYER_TAB_STORAGE_KEY, playerTab);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [playerTab]);
+
+  const performCleanSignOut = useCallback(async (reason?: string) => {
+    if (isLoggingOutRef.current) return;
+    isLoggingOutRef.current = true;
+    authEpochRef.current += 1;
+
+    // Detach all active Firestore listeners BEFORE deleting userAccounts/{uid} or signing out,
+    // so Firestore never fires PERMISSION_DENIED on open snapshots during teardown.
+    activeUnsubRef.current?.();
+    activeUnsubRef.current = null;
+
+    try {
+      window.localStorage.removeItem(ADMIN_VERIFIED_UID_KEY);
+      window.localStorage.removeItem(STAFF_TAB_STORAGE_KEY);
+      window.localStorage.removeItem(PLAYER_TAB_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+
+    const current = auth.currentUser;
+    const anonUid = current?.isAnonymous ? current.uid : null;
+
+    setAdminCodeVerified(false);
+    setUser(null);
+    setStore(createEmptyStoreState());
+    setDataLoaded(false);
+    setResolvingAccount(false);
+    setMobileMoreOpen(false);
+    if (reason) {
+      showToast(reason, true);
+    }
+
+    try {
+      if (anonUid) {
+        await unlinkAccount(anonUid).catch(() => {});
+      }
+      await signOut(auth).catch(() => {});
+    } finally {
+      isLoggingOutRef.current = false;
+    }
+  }, [showToast]);
+
   // Listen to Firebase Auth state
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (isLoggingOutRef.current) return;
+      const epoch = ++authEpochRef.current;
       setFirebaseUser(fbUser);
       if (!fbUser) {
+        activeUnsubRef.current?.();
+        activeUnsubRef.current = null;
+        try {
+          window.localStorage.removeItem(ADMIN_VERIFIED_UID_KEY);
+        } catch {
+          // ignore
+        }
         setUser(null);
         setAdminCodeVerified(false);
         setStore(createEmptyStoreState());
@@ -83,16 +173,33 @@ function AppShell() {
       setResolvingAccount(true);
       try {
         const resolved = await resolveSessionAccount(fbUser);
-        if (!resolved || resolved.role !== 'admin') {
+        if (authEpochRef.current !== epoch || isLoggingOutRef.current) return;
+        if (resolved?.role === 'admin') {
+          let verifiedUid: string | null = null;
+          try {
+            verifiedUid = window.localStorage.getItem(ADMIN_VERIFIED_UID_KEY);
+          } catch {
+            verifiedUid = null;
+          }
+          setAdminCodeVerified(verifiedUid === fbUser.uid);
+        } else {
+          try {
+            window.localStorage.removeItem(ADMIN_VERIFIED_UID_KEY);
+          } catch {
+            // ignore
+          }
           setAdminCodeVerified(false);
         }
         setUser(resolved);
       } catch (err) {
+        if (authEpochRef.current !== epoch || isLoggingOutRef.current) return;
         showToast(err instanceof Error ? err.message : 'Gagal memuat profil akun.', true);
         setUser(null);
       } finally {
-        setResolvingAccount(false);
-        setAuthReady(true);
+        if (authEpochRef.current === epoch && !isLoggingOutRef.current) {
+          setResolvingAccount(false);
+          setAuthReady(true);
+        }
       }
     });
     return unsub;
@@ -104,7 +211,6 @@ function AppShell() {
     if (user.role === 'admin' && !adminCodeVerified) return;
 
     let cancelled = false;
-    let unsub: (() => void) | undefined;
     setDataLoaded(false);
 
     const startListeners = async () => {
@@ -117,11 +223,27 @@ function AppShell() {
           }
         }
       }
-      if (cancelled) return;
-      unsub = subscribeAllData(user, (patch) => {
-        setStore((prev) => ({ ...prev, ...patch }));
-        setDataLoaded(true);
-      });
+      if (cancelled || isLoggingOutRef.current) return;
+      activeUnsubRef.current?.();
+      activeUnsubRef.current = subscribeAllData(
+        user,
+        (patch) => {
+          if (cancelled || isLoggingOutRef.current) return;
+          setStore((prev) => ({ ...prev, ...patch }));
+          setDataLoaded(true);
+        },
+        (reason) => {
+          if (!cancelled) {
+            void performCleanSignOut(reason);
+          }
+        },
+        (syncedUser) => {
+          if (!cancelled && !isLoggingOutRef.current) {
+            setUser(syncedUser);
+            showToast('Peran akun pelatih telah diperbarui oleh Admin.');
+          }
+        }
+      );
     };
 
     startListeners().catch((err) => {
@@ -132,11 +254,15 @@ function AppShell() {
 
     return () => {
       cancelled = true;
-      unsub?.();
+      activeUnsubRef.current?.();
+      activeUnsubRef.current = null;
     };
-  }, [authReady, firebaseUser, user, adminCodeVerified, showToast]);
+  }, [authReady, firebaseUser, user, adminCodeVerified, showToast, performCleanSignOut]);
 
   const handleAuthenticated = (sessionUser: SessionUser) => {
+    authEpochRef.current += 1;
+    setResolvingAccount(false);
+    setAuthReady(true);
     setUser(sessionUser);
     setPlayerTab('home');
     setStaffTab('overview');
@@ -144,6 +270,17 @@ function AppShell() {
   };
 
   const handleAdminUnlocked = (adminUser: SessionUser) => {
+    authEpochRef.current += 1;
+    const uid = auth.currentUser?.uid || firebaseUser?.uid;
+    if (uid) {
+      try {
+        window.localStorage.setItem(ADMIN_VERIFIED_UID_KEY, uid);
+      } catch {
+        // ignore
+      }
+    }
+    setResolvingAccount(false);
+    setAuthReady(true);
     setAdminCodeVerified(true);
     setUser(adminUser);
     setStaffTab('overview');
@@ -151,14 +288,7 @@ function AppShell() {
   };
 
   const handleLogout = async () => {
-    if (firebaseUser?.isAnonymous) {
-      await unlinkAccount(firebaseUser.uid).catch(() => {});
-    }
-    await signOut(auth).catch(() => {});
-    setAdminCodeVerified(false);
-    setUser(null);
-    setStore(createEmptyStoreState());
-    setMobileMoreOpen(false);
+    await performCleanSignOut();
   };
 
   const requestPushPermission = async () => {
@@ -240,13 +370,16 @@ function AppShell() {
 
   const isSecondaryPlayerTabActive = mobilePlayerSecondary.some((item) => item.id === playerTab);
 
+  const allowReport = canInputReport(user.role, user.coachSpecialty);
+  const isAsisten = user.role === 'coach' && isAssistantSpecialty(user.coachSpecialty);
+
   const staffNavItems: Array<{ id: StaffTab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Beranda', icon: <LayoutDashboard className="w-5 h-5" /> },
     { id: 'programs', label: 'Program', icon: <Dumbbell className="w-5 h-5" /> },
     { id: 'fut', label: 'Nilai FUT', icon: <Sliders className="w-5 h-5" /> },
     { id: 'attendance', label: 'Absensi', icon: <QrCode className="w-5 h-5" /> },
-    { id: 'schedule', label: 'Jadwal', icon: <CalendarDays className="w-5 h-5" /> },
-    { id: 'report', label: 'Raport', icon: <Award className="w-5 h-5" /> },
+    { id: 'schedule', label: isAsisten ? 'Jadwal & Info' : 'Jadwal', icon: <CalendarDays className="w-5 h-5" /> },
+    ...(allowReport ? [{ id: 'report' as StaffTab, label: 'Raport', icon: <Award className="w-5 h-5" /> }] : []),
     ...(user.role === 'admin'
       ? [
           { id: 'idcard' as StaffTab, label: 'Kartu ID', icon: <BadgeCheck className="w-5 h-5" /> },
@@ -261,12 +394,14 @@ function AppShell() {
     { id: 'overview', label: 'Beranda', icon: <LayoutDashboard className="w-5 h-5" /> },
     { id: 'programs', label: 'Program', icon: <Dumbbell className="w-5 h-5" /> },
     { id: 'attendance', label: 'Absensi', icon: <QrCode className="w-5 h-5" /> },
-    { id: 'schedule', label: 'Jadwal', icon: <CalendarDays className="w-5 h-5" /> },
+    { id: 'schedule', label: isAsisten ? 'Info' : 'Jadwal', icon: <CalendarDays className="w-5 h-5" /> },
   ];
 
   const mobileStaffSecondary: Array<{ id: StaffTab; label: string; icon: React.ReactNode }> = [
     { id: 'fut', label: 'Analisis & Nilai FUT', icon: <Sliders className="w-5 h-5" /> },
-    { id: 'report', label: 'Raport Pendidikan & PDF', icon: <Award className="w-5 h-5" /> },
+    ...(allowReport
+      ? [{ id: 'report' as StaffTab, label: 'Raport Pendidikan & PDF', icon: <Award className="w-5 h-5" /> }]
+      : []),
     ...(user.role === 'admin'
       ? [
           { id: 'idcard' as StaffTab, label: 'Generator Kartu ID Card', icon: <BadgeCheck className="w-5 h-5" /> },
@@ -343,7 +478,9 @@ function AppShell() {
               {user.role === 'player'
                 ? `Siswa · ${user.nisn}`
                 : user.role === 'coach'
-                  ? `Pelatih ${coachSpecialtyLabel(user.coachSpecialty)}`
+                  ? isAsisten || user.coachSpecialty === 'gk'
+                    ? coachSpecialtyLabel(user.coachSpecialty)
+                    : `Pelatih ${coachSpecialtyLabel(user.coachSpecialty)}`
                   : 'Administrator'}
             </div>
           </div>
@@ -405,26 +542,37 @@ function AppShell() {
             <div className="py-16 text-center text-sm text-slate-500">
               Menyinkronkan data {clubSettings.teamName} dari Cloud...
             </div>
-          ) : user.role === 'player' && currentPlayer ? (
-            <PlayerViews
-              tab={playerTab}
-              onChangeTab={setPlayerTab}
-              player={currentPlayer}
-              allPlayers={players}
-              coaches={coaches}
-              gallery={gallery}
-              schedules={schedules}
-              attendance={attendance}
-              evaluations={evaluations}
-              announcements={announcements}
-              reports={reports}
-              currentSemester={currentSemester}
-              clubSettings={clubSettings}
-              onFeedback={showToast}
-            />
+          ) : user.role === 'player' ? (
+            currentPlayer ? (
+              <PlayerViews
+                tab={playerTab}
+                onChangeTab={setPlayerTab}
+                player={currentPlayer}
+                allPlayers={players}
+                coaches={coaches}
+                gallery={gallery}
+                schedules={schedules}
+                attendance={attendance}
+                evaluations={evaluations}
+                announcements={announcements}
+                reports={reports}
+                currentSemester={currentSemester}
+                clubSettings={clubSettings}
+                onFeedback={showToast}
+              />
+            ) : (
+              <div className="py-16 text-center text-sm text-slate-500">
+                Memuat profil pemain dari Cloud...
+              </div>
+            )
           ) : (
             <CoachAdminViews
-              tab={staffTab}
+              tab={
+                (user.role === 'coach' && (staffTab === 'admin' || staffTab === 'idcard' || staffTab === 'gallery')) ||
+                (!allowReport && staffTab === 'report')
+                  ? 'overview'
+                  : staffTab
+              }
               onChangeTab={setStaffTab}
               role={user.role}
               coachId={user.coachId}

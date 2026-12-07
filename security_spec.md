@@ -5,7 +5,10 @@
 2. **Verified Email Gate**: Every authenticated write requires `request.auth != null && request.auth.token.email_verified == true`.
 3. **No Self-Assigned Admin or Unverified Role Spoofing**: Users cannot write `/admins/{uid}` or assign themselves `role: 'coach'` / `role: 'player'` in `/userAccounts/{uid}` without a matching server-verified lookup (`/playerLookups/{nisn}` or `/coachClaims/{claimCode}`).
 4. **Path ID & Size Enforcement**: Single-document operations validate `isValidId(id)` (`^[a-zA-Z0-9_\-]+$`, max 128 chars), and all strings/arrays enforce bounded `.size()` limits to prevent 1MB document exhaustion.
-5. **GK Coach Isolation**: A coach with `coachSpecialty == 'gk'` can only list/view/evaluate players whose `position == 'GK'`.
+5. **GK & Assistant Coach Role Isolation**:
+   - A coach with `coachSpecialty == 'gk'` can only list/view/evaluate players whose `position == 'GK'`, can only create/update/delete `schedules` and `trainingPrograms` with `targetGroup == 'gk'`, and cannot create/update `semesterReports`.
+   - Assistant coaches (`asisten_putra`, `asisten_putri`) are scoped to Putra/Putri rosters respectively, can create/update/delete `trainingPrograms` and record attendance/evaluations, and cannot create/update/delete `schedules` or `semesterReports`.
+   - Only `admin` and `putra`/`putri`/`all` coaches can create/update `semesterReports`.
 6. **Student Scope Isolation**: Students can only edit their own `name`, `className`, `jerseyNumber`, `avatarUrl`, `position`, and recalculated `ovr` (never `nisn`, `gender`, `stats`, `goals`, `status`), can only read their own `attendance`, `evaluations`, and `final` `semesterReports`, and can only self-check-in via QR when `schedules/{scheduleId}.status == 'berlangsung'` and `activeSessionToken` matches.
 7. **Secret Separation**: Coach access codes (`coachClaims`, `coachSecrets`) cannot be listed by non-admins (`coachClaims` allows single `get` only for exact code verification; `coachSecrets` is admin-only).
 8. **Temporal Integrity**: Creation and update timestamps are strictly enforced against `request.time`.
