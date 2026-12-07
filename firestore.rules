@@ -166,7 +166,7 @@ service cloud.firestore {
         && isValidId(data.nisn) && data.nisn.size() <= 30
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && (!('gender' in data) || data.gender in ['Putra', 'Putri', 'L', 'P'])
-        && data.className is string && data.className.size() <= 40
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 40
         && data.position in ['GK', 'ANC', 'FLK', 'PIV']
         && data.jerseyNumber is number && data.jerseyNumber >= 1 && data.jerseyNumber <= 99
         && data.avatarUrl is string && data.avatarUrl.size() <= 350000
@@ -499,7 +499,8 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['position', 'avatarUrl', 'ovr', 'stats', 'goals', 'assists', 'matchesPlayed', 'cleanSheets', 'updatedAt']))
           || (isPlayer()
             && myPlayerId() == playerId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['avatarUrl', 'position', 'ovr', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'className', 'jerseyNumber', 'avatarUrl', 'position', 'ovr', 'updatedAt'])
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['ovr']) || incoming().diff(existing()).affectedKeys().hasAny(['position'])))
         );
       allow delete: if isAdmin() && isValidId(playerId);
     }

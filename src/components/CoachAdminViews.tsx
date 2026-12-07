@@ -11,6 +11,7 @@ import {
   Download,
   FileDown,
   FileSpreadsheet,
+  Filter,
   Image as ImageIcon,
   Images,
   KeyRound,
@@ -21,6 +22,7 @@ import {
   QrCode,
   RefreshCw,
   Save,
+  Search,
   Send,
   Settings,
   Shield,
@@ -30,6 +32,7 @@ import {
   Upload,
   UserCheck,
   UserPlus,
+  X,
 } from 'lucide-react';
 import type {
   ActivityType,
@@ -56,7 +59,12 @@ import type {
   UserRole,
 } from '../types';
 import { FutCard } from './FutCard';
-import { FutRadarChart, OvrTrendChart } from './PerformanceCharts';
+import {
+  ClassDistributionChart,
+  FutRadarChart,
+  OvrTrendChart,
+  TeamAnalyticsSection,
+} from './PerformanceCharts';
 import { QrCameraScanner, QrDisplay } from './QrComponents';
 import { IdCardGenerator } from './IdCardGenerator';
 import { TrainingProgramStudio } from './TrainingProgramStudio';
@@ -94,6 +102,7 @@ import {
   updatePlayerPosition,
   updateSchedule,
   type AdminPasscodeMode,
+  type PlayerImportMode,
 } from '../lib/firestoreStore';
 import { auth } from '../lib/firebase';
 import { compressImageFileToDataUrl } from '../lib/imageUtils';
@@ -155,6 +164,16 @@ function previewOvr(position: FutsalPosition, stats: FutStats): number {
   return calculateFutOvr(position, stats);
 }
 
+type ClassGradeTier = 'VII' | 'VIII' | 'IX' | 'Lainnya';
+
+function extractClassGrade(className: string): ClassGradeTier {
+  const norm = className.trim().toUpperCase().replace(/^KELAS\s+/, '');
+  if (/^(VIII|8)\b|^(VIII|8)[-_\sA-Z]/.test(norm)) return 'VIII';
+  if (/^(VII|7)\b|^(VII|7)[-_\sA-Z]/.test(norm)) return 'VII';
+  if (/^(IX|9)\b|^(IX|9)[-_\sA-Z]/.test(norm)) return 'IX';
+  return 'Lainnya';
+}
+
 export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   tab,
   onChangeTab,
@@ -188,6 +207,35 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     return players;
   }, [players, isGkCoach, isPutriCoach, isPutraCoach]);
 
+  const classBreakdown = useMemo(() => {
+    const classCounts = new Map<string, { className: string; grade: ClassGradeTier; total: number; putra: number; putri: number }>();
+    const gradeCounts: Record<ClassGradeTier, number> = { VII: 0, VIII: 0, IX: 0, Lainnya: 0 };
+
+    for (const p of visiblePlayers) {
+      const cls = (p.className || 'Belum Diisi').trim();
+      const grade = extractClassGrade(cls);
+      gradeCounts[grade]++;
+      const prev = classCounts.get(cls) || { className: cls, grade, total: 0, putra: 0, putri: 0 };
+      prev.total++;
+      if (p.gender === 'Putri') prev.putri++;
+      else prev.putra++;
+      classCounts.set(cls, prev);
+    }
+
+    const gradeOrder: Record<ClassGradeTier, number> = { VII: 1, VIII: 2, IX: 3, Lainnya: 4 };
+    const classes = Array.from(classCounts.values()).sort((a, b) => {
+      const gDiff = gradeOrder[a.grade] - gradeOrder[b.grade];
+      if (gDiff !== 0) return gDiff;
+      return a.className.localeCompare(b.className, 'id', { numeric: true });
+    });
+
+    return {
+      gradeCounts,
+      classes,
+      hasLainnya: gradeCounts.Lainnya > 0,
+    };
+  }, [visiblePlayers]);
+
   // Overview & FUT Evaluation states
   const [selectedPlayerId, setSelectedPlayerId] = useState<string>(visiblePlayers[0]?.id || '');
   const selectedPlayer = visiblePlayers.find((p) => p.id === selectedPlayerId) || visiblePlayers[0];
@@ -211,6 +259,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const [selectedScheduleId, setSelectedScheduleId] = useState<string>(defaultSchedule?.id || '');
   const activeSchedule = schedules.find((s) => s.id === selectedScheduleId) || defaultSchedule;
   const [showCoachScanner, setShowCoachScanner] = useState(false);
+  const [attendanceSearch, setAttendanceSearch] = useState('');
+  const [attendanceClassFilter, setAttendanceClassFilter] = useState('all');
 
   // Schedule form states
   const [showScheduleForm, setShowScheduleForm] = useState(false);
@@ -231,6 +281,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   // Report states
   const [reportSemester, setReportSemester] = useState(currentSemester);
+  const [reportGradeFilter, setReportGradeFilter] = useState<'all' | ClassGradeTier>('all');
+  const [reportPredicateFilter, setReportPredicateFilter] = useState<'all' | GradePredicate | 'ungraded'>('all');
   const [editingReportPlayerId, setEditingReportPlayerId] = useState<string | null>(null);
   const [repPredicate, setRepPredicate] = useState<GradePredicate>('Sangat Baik (A)');
   const [repDescription, setRepDescription] = useState('');
@@ -248,6 +300,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const [pJersey, setPJersey] = useState(10);
   const [pAvatar, setPAvatar] = useState('');
   const [importPreview, setImportPreview] = useState<ParsedImportRow[] | null>(null);
+  const [importMode, setImportMode] = useState<PlayerImportMode>('add_only');
+  const [confirmReplaceAll, setConfirmReplaceAll] = useState(false);
   const [importing, setImporting] = useState(false);
 
   const [coachName, setCoachName] = useState('');
@@ -673,6 +727,39 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     }
   };
 
+  const existingNisnSet = useMemo(() => new Set(players.map((p) => p.nisn)), [players]);
+
+  const importSummary = useMemo(() => {
+    if (!importPreview) return null;
+    const seen = new Set<string>();
+    let validUnique = 0;
+    let newCount = 0;
+    let existingCount = 0;
+    let duplicateInFile = 0;
+    for (const row of importPreview) {
+      const nisn = row.nisn.trim();
+      if (!nisn) continue;
+      if (seen.has(nisn)) {
+        duplicateInFile++;
+        continue;
+      }
+      seen.add(nisn);
+      validUnique++;
+      if (existingNisnSet.has(nisn)) {
+        existingCount++;
+      } else {
+        newCount++;
+      }
+    }
+    return {
+      totalRows: importPreview.length,
+      validUnique,
+      newCount,
+      existingCount,
+      duplicateInFile,
+    };
+  }, [importPreview, existingNisnSet]);
+
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -682,6 +769,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         onFeedback('File tidak berisi baris data valid (pastikan ada kolom NISN dan Nama).', true);
       } else {
         setImportPreview(parsed);
+        setImportMode('add_only');
+        setConfirmReplaceAll(false);
       }
     } catch {
       onFeedback('Gagal membaca file CSV/Excel.', true);
@@ -691,11 +780,26 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   const handleConfirmImport = async () => {
     if (!importPreview) return;
+    if (importMode === 'replace_all' && !confirmReplaceAll) {
+      onFeedback('Centang konfirmasi penghapusan semua data lama terlebih dahulu.', true);
+      return;
+    }
     setImporting(true);
     try {
-      const res = await importPlayersBatch(players, importPreview);
+      const res = await importPlayersBatch(players, importPreview, importMode);
       setImportPreview(null);
-      onFeedback(`Impor selesai: ${res.inserted} pemain baru, ${res.updated} diperbarui.`);
+      setConfirmReplaceAll(false);
+      if (importMode === 'replace_all') {
+        onFeedback(
+          `Replace semua data selesai: ${res.deleted} data lama diganti dengan ${res.inserted} pemain baru.`
+        );
+      } else if (importMode === 'add_only') {
+        onFeedback(
+          `Impor selesai: ${res.inserted} pemain baru ditambahkan, ${res.skipped} data lama dilewati tanpa perubahan.`
+        );
+      } else {
+        onFeedback(`Impor selesai: ${res.inserted} pemain baru, ${res.updated} pemain diperbarui.`);
+      }
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal mengimpor data.', true);
     } finally {
@@ -1118,8 +1222,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           </div>
         )}
 
-        {/* 5-Column KPI Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+        {/* 4-Column KPI Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
             <div className="text-xs font-medium text-slate-500">Pemain Terdaftar</div>
             <div className="font-mono font-bold text-2xl sm:text-3xl text-slate-900 tabular-nums mt-1">
@@ -1136,23 +1240,6 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             </div>
           </div>
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-            <div className="text-xs font-medium text-slate-500">
-              {isGkCoach
-                ? 'Kiper (GK) Aktif'
-                : isPutriCoach
-                  ? 'Tim Putri Aktif'
-                  : isPutraCoach
-                    ? 'Tim Putra Aktif'
-                    : 'Pemain Aktif'}
-            </div>
-            <div className="font-mono font-bold text-2xl sm:text-3xl text-slate-900 tabular-nums mt-1">
-              {visiblePlayers.filter((p) => p.status === 'aktif').length}
-            </div>
-            <div className="text-xs text-slate-400 mt-1">
-              {visiblePlayers.filter((p) => p.status !== 'aktif').length} nonaktif
-            </div>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
             <div className="text-xs font-medium text-slate-500">Rata-rata OVR Skuad</div>
             <div className="font-mono font-bold text-2xl sm:text-3xl text-amber-600 tabular-nums mt-1">
               {avgSquadOvr}
@@ -1166,7 +1253,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             </div>
             <div className="text-xs text-slate-400 mt-1">{completedSchedules.length} sesi terlaksana</div>
           </div>
-          <div className="col-span-2 sm:col-span-1 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
             <div className="text-xs font-medium text-slate-500">Jadwal Terbuka</div>
             <div className="font-mono font-bold text-2xl sm:text-3xl text-slate-900 tabular-nums mt-1">
               {schedules.filter((s) => s.status === 'terjadwal' || s.status === 'berlangsung').length}
@@ -1174,6 +1261,20 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             <div className="text-xs text-slate-400 mt-1">Latihan & pertandingan</div>
           </div>
         </div>
+
+        {/* Grafik Jumlah Pemain Berdasarkan Kelas */}
+        <ClassDistributionChart
+          classes={classBreakdown.classes}
+          gradeCounts={classBreakdown.gradeCounts}
+          showGenderSplit={role === 'admin' || isGkCoach}
+        />
+
+        {/* Radar & Statistik Atribut Tim (Putra/Putri) */}
+        <TeamAnalyticsSection
+          players={visiblePlayers}
+          isGkCoach={isGkCoach}
+          lockedTeam={isPutraCoach ? 'Putra' : isPutriCoach ? 'Putri' : undefined}
+        />
 
         {/* Single-Screen Squad & FUT Inspector */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1506,6 +1607,19 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       ? attendance.filter((a) => a.scheduleId === activeSchedule.id)
       : [];
     const recordMap = new Map(sessionRecords.map((r) => [r.playerId, r]));
+    const normalizedAttQuery = attendanceSearch.trim().toLowerCase();
+    const filteredAttendancePlayers = visiblePlayers.filter((p) => {
+      if (attendanceClassFilter !== 'all' && (p.className || '').trim() !== attendanceClassFilter) {
+        return false;
+      }
+      if (normalizedAttQuery) {
+        const matchName = p.name.toLowerCase().includes(normalizedAttQuery);
+        const matchNisn = p.nisn.toLowerCase().includes(normalizedAttQuery);
+        const matchClass = (p.className || '').toLowerCase().includes(normalizedAttQuery);
+        if (!matchName && !matchNisn && !matchClass) return false;
+      }
+      return true;
+    });
 
     return (
       <div className="space-y-6">
@@ -1603,67 +1717,147 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
           {/* Live Roster Attendance Checklist */}
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="font-display font-bold text-base text-slate-900">
-                  Daftar Hadir Real-Time
-                </h3>
-                <p className="text-xs text-slate-500">
-                  {activeSchedule ? `${activeSchedule.title} · ${activeSchedule.date}` : 'Pilih jadwal'}
-                </p>
+            <div className="px-5 py-4 border-b border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display font-bold text-base text-slate-900">
+                    Daftar Hadir Real-Time
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {activeSchedule ? `${activeSchedule.title} · ${activeSchedule.date}` : 'Pilih jadwal'}
+                  </p>
+                </div>
+                <div className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
+                  Hadir: {sessionRecords.filter((r) => r.status === 'hadir' && visiblePlayers.some((vp) => vp.id === r.playerId)).length}/{visiblePlayers.length}
+                </div>
               </div>
-              <div className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
-                Hadir: {sessionRecords.filter((r) => r.status === 'hadir' && visiblePlayers.some((vp) => vp.id === r.playerId)).length}/{visiblePlayers.length}
+
+              {/* Search & Per-Class Filter for Manual Attendance */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <div className="sm:col-span-7 relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={attendanceSearch}
+                    onChange={(e) => setAttendanceSearch(e.target.value)}
+                    placeholder="Cari nama atau NISN siswa..."
+                    aria-label="Cari siswa pada daftar hadir"
+                    className="w-full min-h-[40px] pl-9 pr-8 py-1.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs text-slate-900 placeholder:text-slate-400"
+                  />
+                  {attendanceSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setAttendanceSearch('')}
+                      aria-label="Hapus pencarian"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="sm:col-span-5 flex items-center gap-2">
+                  <select
+                    value={attendanceClassFilter}
+                    onChange={(e) => setAttendanceClassFilter(e.target.value)}
+                    aria-label="Filter kelas pada daftar hadir"
+                    className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-700"
+                  >
+                    <option value="all">Semua Kelas ({visiblePlayers.length})</option>
+                    {classBreakdown.classes.map((cls) => (
+                      <option key={cls.className} value={cls.className}>
+                        Kelas {cls.className} ({cls.total})
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
+
+              {(attendanceSearch.trim() !== '' || attendanceClassFilter !== 'all') && (
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <span>
+                    Menampilkan <strong className="text-slate-800">{filteredAttendancePlayers.length}</strong> dari {visiblePlayers.length} pemain
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttendanceSearch('');
+                      setAttendanceClassFilter('all');
+                    }}
+                    className="font-semibold text-emerald-700 hover:underline"
+                  >
+                    Reset Filter
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
-              {visiblePlayers.map((p) => {
-                const rec = recordMap.get(p.id);
-                return (
-                  <div key={p.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <div className="font-semibold text-sm text-slate-900">{p.name}</div>
-                      <div className="text-xs text-slate-500 font-mono tabular-nums">
-                        {p.gender} · {p.nisn} · {p.className} ·{' '}
-                        {rec
-                          ? rec.method === 'barcode_siswa'
-                            ? 'Scan Mandiri'
-                            : rec.method === 'barcode_pelatih'
-                              ? 'Scan Pelatih'
-                              : 'Manual'
-                          : 'Belum Dicatat'}
+              {filteredAttendancePlayers.length === 0 ? (
+                <div className="p-8 text-center space-y-2">
+                  <div className="text-xs font-medium text-slate-500">
+                    Tidak ada pemain yang cocok dengan pencarian atau filter kelas.
+                  </div>
+                  {(attendanceSearch.trim() !== '' || attendanceClassFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttendanceSearch('');
+                        setAttendanceClassFilter('all');
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Tampilkan Semua Pemain
+                    </button>
+                  )}
+                </div>
+              ) : (
+                filteredAttendancePlayers.map((p) => {
+                  const rec = recordMap.get(p.id);
+                  return (
+                    <div key={p.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="font-semibold text-sm text-slate-900">{p.name}</div>
+                        <div className="text-xs text-slate-500 font-mono tabular-nums">
+                          {p.gender} · {p.nisn} · {p.className} ·{' '}
+                          {rec
+                            ? rec.method === 'barcode_siswa'
+                              ? 'Scan Mandiri'
+                              : rec.method === 'barcode_pelatih'
+                                ? 'Scan Pelatih'
+                                : 'Manual'
+                            : 'Belum Dicatat'}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {(['hadir', 'izin', 'sakit', 'alpa'] as AttendanceStatus[]).map((st) => {
+                          const active = rec?.status === st;
+                          const activeClass =
+                            st === 'hadir'
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : st === 'izin'
+                                ? 'bg-amber-500 text-white border-amber-500'
+                                : st === 'sakit'
+                                  ? 'bg-sky-600 text-white border-sky-600'
+                                  : 'bg-rose-600 text-white border-rose-600';
+                          return (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() => handleMarkAttendance(p.id, st)}
+                              className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-semibold capitalize transition-colors ${
+                                active ? activeClass : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              {st}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {(['hadir', 'izin', 'sakit', 'alpa'] as AttendanceStatus[]).map((st) => {
-                        const active = rec?.status === st;
-                        const activeClass =
-                          st === 'hadir'
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : st === 'izin'
-                              ? 'bg-amber-500 text-white border-amber-500'
-                              : st === 'sakit'
-                                ? 'bg-sky-600 text-white border-sky-600'
-                                : 'bg-rose-600 text-white border-rose-600';
-                        return (
-                          <button
-                            key={st}
-                            type="button"
-                            onClick={() => handleMarkAttendance(p.id, st)}
-                            className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-semibold capitalize transition-colors ${
-                              active ? activeClass : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                            }`}
-                          >
-                            {st}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
@@ -1976,187 +2170,285 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   // ==================== TAB: SEMESTER REPORTS & PDF ====================
   if (tab === 'report') {
+    const semesterReportsMap = new Map(
+      reports.filter((r) => r.semester === reportSemester).map((r) => [r.playerId, r])
+    );
+
+    const filteredReportPlayers = visiblePlayers.filter((p) => {
+      if (reportGradeFilter !== 'all' && extractClassGrade(p.className) !== reportGradeFilter) {
+        return false;
+      }
+      const rep = semesterReportsMap.get(p.id);
+      if (reportPredicateFilter === 'ungraded') {
+        return !rep;
+      }
+      if (reportPredicateFilter !== 'all') {
+        return rep?.predicate === reportPredicateFilter;
+      }
+      return true;
+    });
+
+    const isReportFiltered = reportGradeFilter !== 'all' || reportPredicateFilter !== 'all';
+
     return (
       <div className="space-y-6">
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 className="font-display font-bold text-xl text-slate-900">
-              Rekap Nilai Raport Pendidikan Ekstrakurikuler
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Berikan predikat nilai & deskripsi per semester, lalu finalisasi agar siswa menerima notifikasi & dapat mengunduh PDF
-            </p>
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 className="font-display font-bold text-xl text-slate-900">
+                Rekap Nilai Raport Pendidikan Ekstrakurikuler
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Berikan predikat nilai & deskripsi per semester, lalu finalisasi agar siswa menerima notifikasi & dapat mengunduh PDF
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={reportSemester}
+                onChange={(e) => setReportSemester(e.target.value)}
+                aria-label="Pilih semester raport"
+                className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+              >
+                {semesters.map((sem) => (
+                  <option key={sem} value={sem}>
+                    {sem}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handlePublishAllDrafts}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap"
+              >
+                Finalisasi Semua Draft
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadCollectiveReportPdf(reportSemester, filteredReportPlayers, reports, clubSettings, {
+                    coaches,
+                    coachSpecialty: role === 'coach' ? coachSpecialty : undefined,
+                    actorName,
+                    attendanceResolver: (pid) => getPlayerAttendancePct(pid, reportSemester),
+                  })
+                }
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <FileDown className="w-4 h-4" />
+                <span>Rekap Kolektif (PDF)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCollectiveReportExcel(
+                    reportSemester,
+                    filteredReportPlayers,
+                    reports,
+                    clubSettings,
+                    (pid) => getPlayerAttendancePct(pid, reportSemester)
+                  )
+                }
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Rekap Kolektif (Excel)</span>
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={reportSemester}
-              onChange={(e) => setReportSemester(e.target.value)}
-              className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
-            >
-              {semesters.map((sem) => (
-                <option key={sem} value={sem}>
-                  {sem}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={handlePublishAllDrafts}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap"
-            >
-              Finalisasi Semua Draft
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                void downloadCollectiveReportPdf(reportSemester, visiblePlayers, reports, clubSettings, {
-                  coaches,
-                  coachSpecialty: role === 'coach' ? coachSpecialty : undefined,
-                  actorName,
-                  attendanceResolver: (pid) => getPlayerAttendancePct(pid, reportSemester),
-                })
-              }
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <FileDown className="w-4 h-4" />
-              <span>Rekap Kolektif (PDF)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                downloadCollectiveReportExcel(
-                  reportSemester,
-                  visiblePlayers,
-                  reports,
-                  clubSettings,
-                  (pid) => getPlayerAttendancePct(pid, reportSemester)
-                )
-              }
-              className="min-h-[42px] px-4 py-2 rounded-xl border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Rekap Kolektif (Excel)</span>
-            </button>
+
+          {/* Filter Tingkat Kelas & Predikat Nilai / Belum Dinilai */}
+          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mr-1">
+                <Filter className="w-3.5 h-3.5" />
+                <span>Filter:</span>
+              </div>
+              <select
+                value={reportGradeFilter}
+                onChange={(e) => setReportGradeFilter(e.target.value as 'all' | ClassGradeTier)}
+                aria-label="Filter tingkat kelas raport"
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-700"
+              >
+                <option value="all">Semua Tingkat Kelas ({visiblePlayers.length})</option>
+                <option value="VII">Kelas VII ({classBreakdown.gradeCounts.VII})</option>
+                <option value="VIII">Kelas VIII ({classBreakdown.gradeCounts.VIII})</option>
+                <option value="IX">Kelas IX ({classBreakdown.gradeCounts.IX})</option>
+                {classBreakdown.hasLainnya && (
+                  <option value="Lainnya">Lainnya ({classBreakdown.gradeCounts.Lainnya})</option>
+                )}
+              </select>
+              <select
+                value={reportPredicateFilter}
+                onChange={(e) =>
+                  setReportPredicateFilter(e.target.value as 'all' | GradePredicate | 'ungraded')
+                }
+                aria-label="Filter predikat nilai raport"
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-700"
+              >
+                <option value="all">Semua Predikat Nilai</option>
+                <option value="Sangat Baik (A)">Sangat Baik (A)</option>
+                <option value="Baik (B)">Baik (B)</option>
+                <option value="Cukup (C)">Cukup (C)</option>
+                <option value="Kurang (D)">Kurang (D)</option>
+                <option value="ungraded">Belum Dinilai</option>
+              </select>
+              {isReportFiltered && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReportGradeFilter('all');
+                    setReportPredicateFilter('all');
+                  }}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600"
+                >
+                  Reset Filter
+                </button>
+              )}
+            </div>
+            <div className="text-xs text-slate-500 font-mono tabular-nums">
+              Menampilkan <strong className="text-slate-900">{filteredReportPlayers.length}</strong> dari{' '}
+              {visiblePlayers.length} siswa
+            </div>
           </div>
         </div>
 
         <div className="space-y-3">
-          {visiblePlayers.map((p) => {
-            const rep = reports.find((r) => r.semester === reportSemester && r.playerId === p.id);
-            const att = getPlayerAttendancePct(p.id, reportSemester);
-            const isEditing = editingReportPlayerId === p.id;
+          {filteredReportPlayers.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
+              <div className="text-sm font-semibold text-slate-700">
+                Tidak ada data siswa yang sesuai dengan filter yang dipilih.
+              </div>
+              {isReportFiltered && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReportGradeFilter('all');
+                    setReportPredicateFilter('all');
+                  }}
+                  className="min-h-[38px] px-4 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                >
+                  Tampilkan Semua Siswa
+                </button>
+              )}
+            </div>
+          ) : (
+            filteredReportPlayers.map((p) => {
+              const rep = semesterReportsMap.get(p.id);
+              const att = getPlayerAttendancePct(p.id, reportSemester);
+              const isEditing = editingReportPlayerId === p.id;
 
-            return (
-              <div key={p.id} className="bg-white border border-slate-200 rounded-2xl p-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-display font-bold text-base text-slate-900">{p.name}</h3>
-                      <span className="font-mono text-xs text-slate-500">
-                        {p.gender} · {p.nisn} · {p.className}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-600 mt-1 font-mono tabular-nums">
-                      Kehadiran: <strong>{att.pct}%</strong> ({att.present}/{att.total}) · OVR FUT: <strong>{p.ovr}</strong> ·{' '}
-                      Status: <strong className={rep?.status === 'final' ? 'text-emerald-700' : 'text-amber-700'}>{rep ? rep.status.toUpperCase() : 'BELUM DINILAI'}</strong>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {rep && (
-                      <button
-                        type="button"
-                        onClick={() => downloadPlayerReportPdf(p, rep, clubSettings, coaches)}
-                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
-                      >
-                        <FileDown className="w-3.5 h-3.5" />
-                        <span>PDF</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => (isEditing ? setEditingReportPlayerId(null) : openReportEditor(p))}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
-                    >
-                      {isEditing ? 'Tutup' : rep ? 'Edit Nilai' : 'Input Nilai'}
-                    </button>
-                  </div>
-                </div>
-
-                {rep && !isEditing && (
-                  <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-700">
-                    <span className="font-bold text-slate-900">{rep.predicate}</span> — {rep.description}
-                  </div>
-                )}
-
-                {isEditing && (
-                  <div className="mt-4 pt-4 border-t border-slate-200 space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Predikat Nilai</label>
-                        <select
-                          value={repPredicate}
-                          onChange={(e) => {
-                            const nextPredicate = e.target.value as GradePredicate;
-                            setRepPredicate(nextPredicate);
-                            if (isAutoReportDescription(repDescription, clubSettings.schoolName)) {
-                              setRepDescription(
-                                buildReportDescriptionTemplate(nextPredicate, clubSettings.schoolName)
-                              );
-                            }
-                          }}
-                          className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                        >
-                          <option value="Sangat Baik (A)">Sangat Baik (A)</option>
-                          <option value="Baik (B)">Baik (B)</option>
-                          <option value="Cukup (C)">Cukup (C)</option>
-                          <option value="Kurang (D)">Kurang (D)</option>
-                        </select>
+              return (
+                <div key={p.id} className="bg-white border border-slate-200 rounded-2xl p-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-display font-bold text-base text-slate-900">{p.name}</h3>
+                        <span className="font-mono text-xs text-slate-500">
+                          {p.gender} · {p.nisn} · {p.className}
+                        </span>
                       </div>
-                      <div className="sm:col-span-2 flex items-end">
+                      <div className="text-xs text-slate-600 mt-1 font-mono tabular-nums">
+                        Kehadiran: <strong>{att.pct}%</strong> ({att.present}/{att.total}) · OVR FUT: <strong>{p.ovr}</strong> ·{' '}
+                        Status: <strong className={rep?.status === 'final' ? 'text-emerald-700' : 'text-amber-700'}>{rep ? rep.status.toUpperCase() : 'BELUM DINILAI'}</strong>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {rep && (
                         <button
                           type="button"
-                          onClick={() =>
-                            setRepDescription(
-                              buildReportDescriptionTemplate(repPredicate, clubSettings.schoolName)
-                            )
-                          }
-                          className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                          onClick={() => downloadPlayerReportPdf(p, rep, clubSettings, coaches)}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
                         >
-                          Isi Template Deskripsi Otomatis
+                          <FileDown className="w-3.5 h-3.5" />
+                          <span>PDF</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => (isEditing ? setEditingReportPlayerId(null) : openReportEditor(p))}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                      >
+                        {isEditing ? 'Tutup' : rep ? 'Edit Nilai' : 'Input Nilai'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {rep && !isEditing && (
+                    <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-700">
+                      <span className="font-bold text-slate-900">{rep.predicate}</span> — {rep.description}
+                    </div>
+                  )}
+
+                  {isEditing && (
+                    <div className="mt-4 pt-4 border-t border-slate-200 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">Predikat Nilai</label>
+                          <select
+                            value={repPredicate}
+                            onChange={(e) => {
+                              const nextPredicate = e.target.value as GradePredicate;
+                              setRepPredicate(nextPredicate);
+                              if (isAutoReportDescription(repDescription, clubSettings.schoolName)) {
+                                setRepDescription(
+                                  buildReportDescriptionTemplate(nextPredicate, clubSettings.schoolName)
+                                );
+                              }
+                            }}
+                            className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                          >
+                            <option value="Sangat Baik (A)">Sangat Baik (A)</option>
+                            <option value="Baik (B)">Baik (B)</option>
+                            <option value="Cukup (C)">Cukup (C)</option>
+                            <option value="Kurang (D)">Kurang (D)</option>
+                          </select>
+                        </div>
+                        <div className="sm:col-span-2 flex items-end">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRepDescription(
+                                buildReportDescriptionTemplate(repPredicate, clubSettings.schoolName)
+                              )
+                            }
+                            className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                          >
+                            Isi Template Deskripsi Otomatis
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Deskripsi Raport Pendidikan</label>
+                        <textarea
+                          rows={2}
+                          value={repDescription}
+                          onChange={(e) => setRepDescription(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleSaveReport(p.id, 'draft')}
+                          className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+                        >
+                          Simpan Draft
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSaveReport(p.id, 'final')}
+                          className="min-h-[40px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                        >
+                          Unggah & Finalisasi Nilai
                         </button>
                       </div>
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Deskripsi Raport Pendidikan</label>
-                      <textarea
-                        rows={2}
-                        value={repDescription}
-                        onChange={(e) => setRepDescription(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                      />
-                    </div>
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleSaveReport(p.id, 'draft')}
-                        className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
-                      >
-                        Simpan Draft
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSaveReport(p.id, 'final')}
-                        className="min-h-[40px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
-                      >
-                        Unggah & Finalisasi Nilai
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
     );
@@ -2637,33 +2929,165 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           </div>
 
           {/* Import Preview Box */}
-          {importPreview && (
-            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="text-sm font-bold text-emerald-950">
-                  Pratinjau Impor ({importPreview.length} baris pemain ditemukan)
+          {importPreview && importSummary && (
+            <div
+              className={`p-4 sm:p-5 rounded-2xl border space-y-4 ${
+                importMode === 'replace_all'
+                  ? 'bg-rose-50/70 border-rose-200'
+                  : 'bg-emerald-50/80 border-emerald-200'
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-bold text-slate-900">
+                    Pratinjau Impor ({importSummary.totalRows} baris pemain ditemukan)
+                  </div>
+                  <div className="text-xs text-slate-600 mt-0.5">
+                    {importSummary.newCount} NISN baru · {importSummary.existingCount} NISN sudah terdaftar
+                    {importSummary.duplicateInFile > 0
+                      ? ` · ${importSummary.duplicateInFile} duplikat di file (dilewati)`
+                      : ''}
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setImportPreview(null)}
-                    className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-xs font-semibold"
+                    onClick={() => {
+                      setImportPreview(null);
+                      setConfirmReplaceAll(false);
+                    }}
+                    className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
                   >
                     Batal
                   </button>
                   <button
                     type="button"
-                    disabled={importing}
+                    disabled={
+                      importing ||
+                      (importMode === 'add_only' && importSummary.newCount === 0) ||
+                      (importMode === 'replace_all' && !confirmReplaceAll)
+                    }
                     onClick={handleConfirmImport}
-                    className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                    className={`min-h-[38px] px-4 py-1.5 rounded-lg text-white text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                      importMode === 'replace_all'
+                        ? 'bg-rose-600 hover:bg-rose-700'
+                        : 'bg-emerald-600 hover:bg-emerald-700'
+                    }`}
                   >
-                    {importing ? 'Mengimpor...' : 'Simpan Semua ke Database'}
+                    {importing
+                      ? 'Memproses...'
+                      : importMode === 'replace_all'
+                        ? `Replace Semua Data (${importSummary.validUnique} Pemain)`
+                        : importMode === 'add_only'
+                          ? `Tambah ${importSummary.newCount} Pemain Baru`
+                          : `Simpan & Perbarui (${importSummary.validUnique} Pemain)`}
                   </button>
                 </div>
               </div>
-              <div className="max-h-44 overflow-y-auto bg-white rounded-xl border border-emerald-200">
+
+              {/* Mode Selection */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportMode('add_only');
+                    setConfirmReplaceAll(false);
+                  }}
+                  className={`text-left p-3 rounded-xl border transition-all ${
+                    importMode === 'add_only'
+                      ? 'bg-white border-emerald-500 ring-2 ring-emerald-500/20'
+                      : 'bg-white/70 border-slate-200 hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900">Tambah Data Baru Saja</span>
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                      Aman
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                    Hanya menambah NISN baru ({importSummary.newCount} baris). {importSummary.existingCount} pemain yang sudah ada tidak diubah sama sekali.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportMode('upsert');
+                    setConfirmReplaceAll(false);
+                  }}
+                  className={`text-left p-3 rounded-xl border transition-all ${
+                    importMode === 'upsert'
+                      ? 'bg-white border-amber-500 ring-2 ring-amber-500/20'
+                      : 'bg-white/70 border-slate-200 hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900">Tambah & Perbarui yang Sama</span>
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                      Gabung
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                    Menambah {importSummary.newCount} NISN baru dan memperbarui {importSummary.existingCount} data yang NISN-nya cocok.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportMode('replace_all');
+                    setConfirmReplaceAll(false);
+                  }}
+                  className={`text-left p-3 rounded-xl border transition-all ${
+                    importMode === 'replace_all'
+                      ? 'bg-white border-rose-500 ring-2 ring-rose-500/20'
+                      : 'bg-white/70 border-slate-200 hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900">Replace Semua Data</span>
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800">
+                      Timpa Total
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                    Menghapus semua {players.length} pemain saat ini lalu menggantinya penuh dengan {importSummary.validUnique} pemain dari file ini.
+                  </p>
+                </button>
+              </div>
+
+              {importMode === 'add_only' && importSummary.newCount === 0 && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium">
+                  Semua NISN pada file ini sudah terdaftar di database. Tidak ada data baru yang perlu ditambahkan.
+                </div>
+              )}
+
+              {importMode === 'replace_all' && (
+                <div className="p-3.5 rounded-xl bg-rose-100/80 border border-rose-300 space-y-2.5">
+                  <div className="flex items-start gap-2 text-xs text-rose-950">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold">Peringatan Replace Semua Data:</span> Seluruh{' '}
+                      <span className="font-bold">{players.length} pemain</span> yang ada saat ini akan dihapus dan digantikan oleh{' '}
+                      <span className="font-bold">{importSummary.validUnique} pemain</span> dari file spreadsheet ini.
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-rose-950 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={confirmReplaceAll}
+                      onChange={(e) => setConfirmReplaceAll(e.target.checked)}
+                      className="w-4 h-4 rounded border-rose-400 text-rose-600 focus:ring-rose-500"
+                    />
+                    <span>Saya mengerti, hapus semua data pemain lama dan ganti dengan data baru dari file ini.</span>
+                  </label>
+                </div>
+              )}
+
+              <div className="max-h-52 overflow-y-auto bg-white rounded-xl border border-slate-200">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-b border-slate-200">
+                  <thead className="bg-slate-50 border-b border-slate-200 sticky top-0">
                     <tr>
                       <th className="px-3 py-2">NISN</th>
                       <th className="px-3 py-2">Nama</th>
@@ -2671,19 +3095,47 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                       <th className="px-3 py-2">Kelas</th>
                       <th className="px-3 py-2">Posisi</th>
                       <th className="px-3 py-2">No</th>
+                      <th className="px-3 py-2">Aksi Impor</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {importPreview.map((row, idx) => (
-                      <tr key={idx}>
-                        <td className="px-3 py-1.5 font-mono">{row.nisn}</td>
-                        <td className="px-3 py-1.5 font-medium">{row.name}</td>
-                        <td className="px-3 py-1.5">{row.gender}</td>
-                        <td className="px-3 py-1.5">{row.className}</td>
-                        <td className="px-3 py-1.5">{row.position}</td>
-                        <td className="px-3 py-1.5 font-mono">#{row.jerseyNumber}</td>
-                      </tr>
-                    ))}
+                    {importPreview.map((row, idx) => {
+                      const alreadyExists = existingNisnSet.has(row.nisn.trim());
+                      let actionLabel = 'Baru';
+                      let actionClass = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                      if (importMode === 'replace_all') {
+                        actionLabel = 'Data Pengganti';
+                        actionClass = 'bg-rose-50 text-rose-700 border-rose-200';
+                      } else if (alreadyExists && importMode === 'add_only') {
+                        actionLabel = 'Dilewati (Sudah Ada)';
+                        actionClass = 'bg-slate-100 text-slate-600 border-slate-200';
+                      } else if (alreadyExists && importMode === 'upsert') {
+                        actionLabel = 'Perbarui Data';
+                        actionClass = 'bg-amber-50 text-amber-800 border-amber-200';
+                      }
+                      return (
+                        <tr
+                          key={idx}
+                          className={
+                            alreadyExists && importMode === 'add_only' ? 'bg-slate-50/60 text-slate-400' : ''
+                          }
+                        >
+                          <td className="px-3 py-1.5 font-mono">{row.nisn}</td>
+                          <td className="px-3 py-1.5 font-medium">{row.name}</td>
+                          <td className="px-3 py-1.5">{row.gender}</td>
+                          <td className="px-3 py-1.5">{row.className}</td>
+                          <td className="px-3 py-1.5">{row.position}</td>
+                          <td className="px-3 py-1.5 font-mono">#{row.jerseyNumber}</td>
+                          <td className="px-3 py-1.5">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded border text-[10px] font-semibold ${actionClass}`}
+                            >
+                              {actionLabel}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

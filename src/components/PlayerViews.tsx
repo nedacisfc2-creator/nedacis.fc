@@ -7,11 +7,14 @@ import {
   Images,
   MapPin,
   Megaphone,
+  Pencil,
   QrCode,
   RefreshCw,
+  Save,
   TrendingUp,
   Trophy,
   UserCheck,
+  X,
 } from 'lucide-react';
 import type {
   Announcement,
@@ -33,6 +36,7 @@ import { downloadPlayerReportPdf, positionLabel } from '../lib/exportUtils';
 import {
   scanSessionAttendance,
   updateOwnPlayerAvatar,
+  updateOwnPlayerBiodata,
   updateOwnPlayerPosition,
 } from '../lib/firestoreStore';
 import { calculateFutOvr } from '../lib/futAttributes';
@@ -76,6 +80,11 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
   const [scanSubmitting, setScanSubmitting] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [savingPosition, setSavingPosition] = useState(false);
+  const [editingBio, setEditingBio] = useState(false);
+  const [bioName, setBioName] = useState(player.name);
+  const [bioClass, setBioClass] = useState(player.className);
+  const [bioJersey, setBioJersey] = useState(String(player.jerseyNumber));
+  const [savingBio, setSavingBio] = useState(false);
 
   const playerEvals = useMemo(
     () => evaluations.filter((e) => e.playerId === player.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
@@ -149,7 +158,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
     try {
       const dataUrl = await compressImageFileToDataUrl(file, { maxDimension: 420, maxBytes: 280000 });
       await updateOwnPlayerAvatar(player.id, dataUrl);
-      onFeedback('Foto profil berhasil diperbarui di Kartu FUT & Kartu ID.');
+      onFeedback('Foto profil berhasil diperbarui di Kartu FUT.');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal mengunggah foto profil.', true);
     } finally {
@@ -189,6 +198,45 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
       onFeedback(err instanceof Error ? err.message : 'Gagal mengubah posisi pemain.', true);
     } finally {
       setSavingPosition(false);
+    }
+  };
+
+  const openBioEditor = () => {
+    setBioName(player.name);
+    setBioClass(player.className);
+    setBioJersey(String(player.jerseyNumber));
+    setEditingBio(true);
+  };
+
+  const handleSaveBiodata = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingBio) return;
+    const jersey = Number(bioJersey);
+    if (!bioName.trim()) {
+      onFeedback('Nama lengkap tidak boleh kosong.', true);
+      return;
+    }
+    if (!bioClass.trim()) {
+      onFeedback('Kelas tidak boleh kosong.', true);
+      return;
+    }
+    if (!Number.isFinite(jersey) || jersey < 1 || jersey > 99) {
+      onFeedback('Nomor punggung harus antara 1 sampai 99.', true);
+      return;
+    }
+    setSavingBio(true);
+    try {
+      await updateOwnPlayerBiodata(player.id, {
+        name: bioName,
+        className: bioClass,
+        jerseyNumber: jersey,
+      });
+      setEditingBio(false);
+      onFeedback('Biodata pemain berhasil diperbarui dan disinkronkan.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan biodata pemain.', true);
+    } finally {
+      setSavingBio(false);
     }
   };
 
@@ -342,6 +390,103 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
                 <p className="text-[10px] text-amber-300 mt-1.5">
                   Mode Kiper aktif: atribut FUT menampilkan DIV, HAN, KIC, REF, SPD, POS.
                 </p>
+              )}
+            </div>
+
+            {/* Edit Biodata Pemain (Kelas, Nomor Punggung, Nama) */}
+            <div className="w-full mt-3 pt-3 border-t border-slate-800/80 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-400">Biodata Pemain</div>
+                  <div className="text-xs font-medium text-slate-200 mt-0.5">
+                    {player.gender} · Kelas <strong className="text-white">{player.className}</strong> · No.{' '}
+                    <strong className="font-mono text-amber-300">#{player.jerseyNumber}</strong>
+                  </div>
+                </div>
+                {!editingBio && (
+                  <button
+                    type="button"
+                    onClick={openBioEditor}
+                    className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                  >
+                    <Pencil className="w-3 h-3 text-amber-300" />
+                    <span>Edit Biodata</span>
+                  </button>
+                )}
+              </div>
+
+              {editingBio && (
+                <form
+                  onSubmit={handleSaveBiodata}
+                  className="p-3 rounded-xl bg-slate-800/90 border border-slate-700 space-y-2.5"
+                >
+                  <div>
+                    <label htmlFor="player-bio-name" className="block text-[11px] font-medium text-slate-300 mb-1">
+                      Nama Lengkap
+                    </label>
+                    <input
+                      id="player-bio-name"
+                      type="text"
+                      required
+                      maxLength={100}
+                      value={bioName}
+                      onChange={(e) => setBioName(e.target.value)}
+                      placeholder="Nama lengkap siswa"
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-600 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label htmlFor="player-bio-class" className="block text-[11px] font-medium text-slate-300 mb-1">
+                        Kelas
+                      </label>
+                      <input
+                        id="player-bio-class"
+                        type="text"
+                        required
+                        maxLength={40}
+                        value={bioClass}
+                        onChange={(e) => setBioClass(e.target.value)}
+                        placeholder="Mis. VIII-A"
+                        className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-600 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="player-bio-jersey" className="block text-[11px] font-medium text-slate-300 mb-1">
+                        No. Punggung
+                      </label>
+                      <input
+                        id="player-bio-jersey"
+                        type="number"
+                        required
+                        min={1}
+                        max={99}
+                        value={bioJersey}
+                        onChange={(e) => setBioJersey(e.target.value)}
+                        className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-600 text-xs font-mono text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={savingBio}
+                      onClick={() => setEditingBio(false)}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-600 text-xs font-semibold text-slate-300 hover:bg-slate-700 inline-flex items-center gap-1"
+                    >
+                      <X className="w-3 h-3" />
+                      <span>Batal</span>
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingBio}
+                      className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-xs font-semibold text-white inline-flex items-center gap-1"
+                    >
+                      <Save className="w-3 h-3" />
+                      <span>{savingBio ? 'Menyimpan...' : 'Simpan'}</span>
+                    </button>
+                  </div>
+                </form>
               )}
             </div>
 

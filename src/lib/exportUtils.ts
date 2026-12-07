@@ -833,6 +833,10 @@ export interface ParsedImportRow {
   className: string;
   position: string;
   jerseyNumber: number;
+  status: Player['status'];
+  goals?: number;
+  assists?: number;
+  matchesPlayed?: number;
   pac: number;
   sho: number;
   pas: number;
@@ -866,12 +870,25 @@ export async function parsePlayersSpreadsheet(file: File): Promise<ParsedImportR
       const className = pick(r, ['kelas', 'class', 'classname']) || 'VII-A';
       const position = (pick(r, ['posisi', 'position', 'pos']) || 'FLK').toUpperCase();
       const jersey = Number(pick(r, ['nopunggung', 'jersey', 'jerseynumber', 'nomor']) || 10 + idx);
+      const statusRaw = pick(r, ['status', 'keaktifan', 'statuspemain']).toLowerCase();
+      const status: Player['status'] = (['aktif', 'cedera', 'nonaktif'].includes(statusRaw)
+        ? statusRaw
+        : 'aktif') as Player['status'];
+      const goalsRaw = pick(r, ['gol', 'goals']);
+      const assistsRaw = pick(r, ['assist', 'assists']);
+      const matchesRaw = pick(r, ['pertandingan', 'matches', 'matchesplayed']);
       const pac = Number(pick(r, ['pac', 'kecepatan', 'pace']) || 70);
       const sho = Number(pick(r, ['sho', 'tembakan', 'shooting']) || 68);
       const pas = Number(pick(r, ['pas', 'umpan', 'passing']) || 70);
       const dri = Number(pick(r, ['dri', 'dribbling', 'dribel']) || 70);
       const def = Number(pick(r, ['def', 'bertahan', 'defense']) || 65);
       const phy = Number(pick(r, ['phy', 'fisik', 'physical']) || 70);
+
+      const parseOptCount = (raw: string): number | undefined => {
+        if (!raw) return undefined;
+        const n = Number(raw);
+        return Number.isFinite(n) && n >= 0 ? Math.round(n) : undefined;
+      };
 
       return {
         nisn,
@@ -880,6 +897,10 @@ export async function parsePlayersSpreadsheet(file: File): Promise<ParsedImportR
         className,
         position: ['GK', 'ANC', 'FLK', 'PIV'].includes(position) ? position : 'FLK',
         jerseyNumber: Number.isNaN(jersey) ? 10 : jersey,
+        status,
+        goals: parseOptCount(goalsRaw),
+        assists: parseOptCount(assistsRaw),
+        matchesPlayed: parseOptCount(matchesRaw),
         pac: Number.isNaN(pac) ? 70 : pac,
         sho: Number.isNaN(sho) ? 68 : sho,
         pas: Number.isNaN(pas) ? 70 : pas,

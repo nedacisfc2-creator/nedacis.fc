@@ -2072,6 +2072,34 @@ export async function updateOwnPlayerPosition(player: Player, position: FutsalPo
   return position;
 }
 
+export async function updateOwnPlayerBiodata(
+  playerId: string,
+  patch: {
+    name: string;
+    className: string;
+    jerseyNumber: number;
+  }
+): Promise<void> {
+  const cleanName = patch.name.trim().slice(0, 100);
+  const cleanClass = patch.className.trim().slice(0, 40);
+  const jersey = Math.round(Number(patch.jerseyNumber));
+  if (!cleanName) {
+    throw new Error('Nama lengkap wajib diisi.');
+  }
+  if (!cleanClass) {
+    throw new Error('Kelas wajib diisi (misalnya VIII-A).');
+  }
+  if (!Number.isFinite(jersey) || jersey < 1 || jersey > 99) {
+    throw new Error('Nomor punggung harus antara 1 sampai 99.');
+  }
+  await updateDoc(doc(db, 'players', playerId), {
+    name: cleanName,
+    className: cleanClass,
+    jerseyNumber: jersey,
+    updatedAt: serverTimestamp(),
+  });
+}
+
 export async function updatePlayerPosition(player: Player, position: FutsalPosition): Promise<void> {
   const ovr = calculateFutOvr(position, player.stats);
   let avatarUrl = player.avatarUrl;
@@ -2096,6 +2124,8 @@ export async function deletePlayer(player: Player): Promise<void> {
   await syncPublicPlayerCount().catch(() => {});
 }
 
+export type PlayerImportMode = 'add_only' | 'upsert' | 'replace_all';
+
 export async function importPlayersBatch(
   existingPlayers: Player[],
   rows: Array<{
@@ -2106,16 +2136,48 @@ export async function importPlayersBatch(
     position: string;
     jerseyNumber: number;
     status?: string;
+    goals?: number;
+    assists?: number;
+    matchesPlayed?: number;
+    pac?: number;
+    sho?: number;
+    pas?: number;
+    dri?: number;
+    def?: number;
+    phy?: number;
     stats?: Partial<FutStats>;
-  }>
-): Promise<{ inserted: number; updated: number; errors: string[] }> {
+  }>,
+  mode: PlayerImportMode = 'add_only'
+): Promise<{ inserted: number; updated: number; skipped: number; deleted: number; errors: string[] }> {
   const byNisn = new Map(existingPlayers.map((p) => [p.nisn, p]));
   let inserted = 0;
   let updated = 0;
+  let skipped = 0;
+  let deleted = 0;
   const errors: string[] = [];
 
-  const batch = writeBatch(db);
-  let ops = 0;
+  interface NormalizedImportRow {
+    nisn: string;
+    name: string;
+    hasGender: boolean;
+    gender: PlayerGender;
+    className: string;
+    position: FutsalPosition;
+    jerseyNumber: number;
+    status: Player['status'];
+    goals?: number;
+    assists?: number;
+    matchesPlayed?: number;
+    pac?: number;
+    sho?: number;
+    pas?: number;
+    dri?: number;
+    def?: number;
+    phy?: number;
+  }
+
+  const validRows: NormalizedImportRow[] = [];
+  const seenNisn = new Set<string>();
 
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
@@ -2125,10 +2187,15 @@ export async function importPlayersBatch(
       errors.push(`Baris ${i + 1}: NISN atau nama tidak valid.`);
       continue;
     }
+    if (seenNisn.has(nisn)) {
+      errors.push(`Baris ${i + 1}: NISN ${nisn} duplikat di dalam file (dilewati).`);
+      continue;
+    }
+    seenNisn.add(nisn);
 
     const genderNorm = String(r.gender || '').trim();
     const hasGender = genderNorm.length > 0;
-    const parsedGender: PlayerGender = normalizePlayerGenderValue(genderNorm);
+    const gender: PlayerGender = normalizePlayerGenderValue(genderNorm);
     const posRaw = String(r.position || 'FLK').toUpperCase();
     const position: FutsalPosition = (['GK', 'ANC', 'FLK', 'PIV'].includes(posRaw) ? posRaw : 'FLK') as FutsalPosition;
     const statusRaw = String(r.status || 'aktif').toLowerCase();
@@ -2137,82 +2204,150 @@ export async function importPlayersBatch(
       : 'aktif') as Player['status'];
     const jerseyNumber = Math.max(1, Math.min(99, Number(r.jerseyNumber) || 10));
 
-    const existing = byNisn.get(nisn);
+    validRows.push({
+      nisn,
+      name,
+      hasGender,
+      gender,
+      className: String(r.className || '').trim(),
+      position,
+      jerseyNumber,
+      status,
+      goals: typeof r.goals === 'number' && Number.isFinite(r.goals) ? Math.max(0, Math.round(r.goals)) : undefined,
+      assists: typeof r.assists === 'number' && Number.isFinite(r.assists) ? Math.max(0, Math.round(r.assists)) : undefined,
+      matchesPlayed:
+        typeof r.matchesPlayed === 'number' && Number.isFinite(r.matchesPlayed)
+          ? Math.max(0, Math.round(r.matchesPlayed))
+          : undefined,
+      pac: r.stats?.pac ?? r.pac,
+      sho: r.stats?.sho ?? r.sho,
+      pas: r.stats?.pas ?? r.pas,
+      dri: r.stats?.dri ?? r.dri,
+      def: r.stats?.def ?? r.def,
+      phy: r.stats?.phy ?? r.phy,
+    });
+  }
+
+  if (mode === 'replace_all' && validRows.length === 0) {
+    throw new Error('Tidak ada baris pemain yang valid untuk menggantikan data yang ada.');
+  }
+
+  let batch = writeBatch(db);
+  let ops = 0;
+
+  const commitIfFull = async () => {
+    if (ops >= 400) {
+      await batch.commit();
+      batch = writeBatch(db);
+      ops = 0;
+    }
+  };
+
+  if (mode === 'replace_all') {
+    const incomingNisnSet = new Set(validRows.map((row) => row.nisn));
+    const deletedLookupNisns = new Set<string>();
+
+    for (const old of existingPlayers) {
+      batch.delete(doc(db, 'players', old.id));
+      deleted++;
+      ops++;
+      if (old.nisn && !incomingNisnSet.has(old.nisn) && !deletedLookupNisns.has(old.nisn)) {
+        batch.delete(doc(db, 'playerLookups', old.nisn));
+        deletedLookupNisns.add(old.nisn);
+        ops++;
+      }
+      await commitIfFull();
+    }
+  }
+
+  for (const r of validRows) {
+    const existing = mode === 'replace_all' ? undefined : byNisn.get(r.nisn);
+
     if (existing) {
+      if (mode === 'add_only') {
+        skipped++;
+        continue;
+      }
+
       const stats: FutStats = {
-        pac: clampStat(r.stats?.pac, existing.stats.pac),
-        sho: clampStat(r.stats?.sho, existing.stats.sho),
-        pas: clampStat(r.stats?.pas, existing.stats.pas),
-        dri: clampStat(r.stats?.dri, existing.stats.dri),
-        def: clampStat(r.stats?.def, existing.stats.def),
-        phy: clampStat(r.stats?.phy, existing.stats.phy),
+        pac: clampStat(r.pac, existing.stats.pac),
+        sho: clampStat(r.sho, existing.stats.sho),
+        pas: clampStat(r.pas, existing.stats.pas),
+        dri: clampStat(r.dri, existing.stats.dri),
+        def: clampStat(r.def, existing.stats.def),
+        phy: clampStat(r.phy, existing.stats.phy),
       };
-      const ovr = calculateFutOvr(position, stats);
+      const ovr = calculateFutOvr(r.position, stats);
       batch.update(doc(db, 'players', existing.id), {
-        name: name.slice(0, 100),
-        gender: hasGender ? parsedGender : existing.gender,
-        className: String(r.className || existing.className).trim().slice(0, 40),
-        position,
-        jerseyNumber,
-        status,
+        name: r.name.slice(0, 100),
+        gender: r.hasGender ? r.gender : existing.gender,
+        className: (r.className || existing.className).slice(0, 40),
+        position: r.position,
+        jerseyNumber: r.jerseyNumber,
+        status: r.status,
         stats,
         ovr,
+        ...(r.goals !== undefined ? { goals: r.goals } : {}),
+        ...(r.assists !== undefined ? { assists: r.assists } : {}),
+        ...(r.matchesPlayed !== undefined ? { matchesPlayed: r.matchesPlayed } : {}),
         updatedAt: serverTimestamp(),
       });
-      batch.set(doc(db, 'playerLookups', nisn), {
+      batch.set(doc(db, 'playerLookups', r.nisn), {
         playerId: existing.id,
-        active: status !== 'nonaktif',
+        active: r.status !== 'nonaktif',
         updatedAt: serverTimestamp(),
       });
       updated++;
       ops += 2;
+      await commitIfFull();
     } else {
       const id = makeId('ply');
       const stats: FutStats = {
-        pac: clampStat(r.stats?.pac, 72),
-        sho: clampStat(r.stats?.sho, 70),
-        pas: clampStat(r.stats?.pas, 72),
-        dri: clampStat(r.stats?.dri, 72),
-        def: clampStat(r.stats?.def, 68),
-        phy: clampStat(r.stats?.phy, 72),
+        pac: clampStat(r.pac, 72),
+        sho: clampStat(r.sho, 70),
+        pas: clampStat(r.pas, 72),
+        dri: clampStat(r.dri, 72),
+        def: clampStat(r.def, 68),
+        phy: clampStat(r.phy, 72),
       };
-      const ovr = calculateFutOvr(position, stats);
+      const ovr = calculateFutOvr(r.position, stats);
       batch.set(doc(db, 'players', id), {
         id,
-        nisn,
-        name: name.slice(0, 100),
-        gender: parsedGender,
-        className: String(r.className || 'VIII-A').trim().slice(0, 40),
-        position,
-        jerseyNumber,
-        avatarUrl: position === 'GK' ? KEEPER_AVATAR : '',
-        status,
+        nisn: r.nisn,
+        name: r.name.slice(0, 100),
+        gender: r.gender,
+        className: (r.className || 'VIII-A').slice(0, 40),
+        position: r.position,
+        jerseyNumber: r.jerseyNumber,
+        avatarUrl: r.position === 'GK' ? KEEPER_AVATAR : '',
+        status: r.status,
         ovr,
         stats,
-        goals: 0,
-        assists: 0,
-        matchesPlayed: 0,
+        goals: r.goals ?? 0,
+        assists: r.assists ?? 0,
+        matchesPlayed: r.matchesPlayed ?? 0,
         cleanSheets: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      batch.set(doc(db, 'playerLookups', nisn), {
+      batch.set(doc(db, 'playerLookups', r.nisn), {
         playerId: id,
-        active: status !== 'nonaktif',
+        active: r.status !== 'nonaktif',
         updatedAt: serverTimestamp(),
       });
       inserted++;
       ops += 2;
+      await commitIfFull();
     }
-
-    if (ops >= 400) break;
   }
 
   if (ops > 0) {
     await batch.commit();
+  }
+  if (inserted > 0 || updated > 0 || deleted > 0) {
     await syncPublicPlayerCount().catch(() => {});
   }
-  return { inserted, updated, errors };
+  return { inserted, updated, skipped, deleted, errors };
 }
 
 // ---------- COACHES ----------
