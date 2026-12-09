@@ -121,6 +121,7 @@ import {
   coachSpecialtyLabel,
   inferCoachPriority,
   isAssistantSpecialty,
+  isPlayerTargetedBySchedule,
   normalizeCoachSpecialty,
   scheduleTargetLabel,
   sortCoaches,
@@ -324,6 +325,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const [schTargetGroup, setSchTargetGroup] = useState<ScheduleTargetGroup>(
     isGkCoach ? 'gk' : isPutriScope ? 'putri' : isPutraScope ? 'putra' : 'all'
   );
+  const [schTargetSelectionId, setSchTargetSelectionId] = useState<string>('');
   const [schDate, setSchDate] = useState('2026-12-06');
   const [schStart, setSchStart] = useState('15:30');
   const [schEnd, setSchEnd] = useState('17:30');
@@ -497,7 +499,13 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   }, [visiblePlayers, completedSchedules, attendance]);
 
   const getPlayerAttendancePct = (playerId: string, sem = currentSemester) => {
-    const semSchedules = schedules.filter((s) => s.semester === sem && (s.status === 'selesai' || s.status === 'berlangsung'));
+    const targetPlayer = players.find((pl) => pl.id === playerId);
+    const semSchedules = schedules.filter(
+      (s) =>
+        s.semester === sem &&
+        (s.status === 'selesai' || s.status === 'berlangsung') &&
+        (!targetPlayer || isPlayerTargetedBySchedule(targetPlayer, s, teamSelections))
+    );
     if (semSchedules.length === 0) return { pct: 100, present: 0, total: 0 };
     const idSet = new Set(semSchedules.map((s) => s.id));
     const present = attendance.filter((a) => a.playerId === playerId && idSet.has(a.scheduleId) && a.status === 'hadir').length;
@@ -596,7 +604,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     setSessionActionLoading('close');
     setSelectedScheduleId(scheduleId);
     try {
-      await closeScheduleSession(target, visiblePlayers, attendance, actorName);
+      const targetPlayersForClose =
+        target.targetGroup && target.targetGroup !== 'all'
+          ? visiblePlayers.filter((p) => isPlayerTargetedBySchedule(p, target, teamSelections))
+          : visiblePlayers;
+      await closeScheduleSession(target, targetPlayersForClose, attendance, actorName);
       onFeedback('Sesi latihan ditutup & rekap absensi otomatis disimpan.');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menutup sesi.', true);
@@ -626,7 +638,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       status,
     }));
 
-    const visibleIdSet = new Set(visiblePlayers.map((p) => p.id));
+    const attendanceTargetPool =
+      activeSchedule.targetGroup && activeSchedule.targetGroup !== 'all'
+        ? visiblePlayers.filter((p) => isPlayerTargetedBySchedule(p, activeSchedule, teamSelections))
+        : visiblePlayers;
+    const visibleIdSet = new Set(attendanceTargetPool.map((p) => p.id));
     const savedVisibleRecords = attendance.filter(
       (a) => a.scheduleId === activeSchedule.id && visibleIdSet.has(a.playerId)
     );
@@ -662,7 +678,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   const handleResetAttendance = async () => {
     if (!activeSchedule || resettingAttendance) return;
-    const visibleIdSet = new Set(visiblePlayers.map((p) => p.id));
+    const attendanceTargetPool =
+      activeSchedule.targetGroup && activeSchedule.targetGroup !== 'all'
+        ? visiblePlayers.filter((p) => isPlayerTargetedBySchedule(p, activeSchedule, teamSelections))
+        : visiblePlayers;
+    const visibleIdSet = new Set(attendanceTargetPool.map((p) => p.id));
     const savedIds = attendance
       .filter((a) => a.scheduleId === activeSchedule.id && visibleIdSet.has(a.playerId))
       .map((a) => a.id);
@@ -714,6 +734,10 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       return;
     }
     const targetGroupToSave: ScheduleTargetGroup = isGkCoach ? 'gk' : schTargetGroup;
+    const selectedAgenda =
+      targetGroupToSave === 'seleksi' && schTargetSelectionId
+        ? teamSelections.find((ts) => ts.id === schTargetSelectionId)
+        : undefined;
     try {
       if (editingScheduleId) {
         await updateSchedule(editingScheduleId, {
@@ -727,6 +751,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           notes: schNotes,
           status: 'diubah',
           targetGroup: targetGroupToSave,
+          targetSelectionId: selectedAgenda?.id || null,
+          targetSelectionTitle: selectedAgenda?.title || null,
         });
         onFeedback('Jadwal diperbarui dan notifikasi perubahan terkirim.');
       } else {
@@ -741,6 +767,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           notes: schNotes,
           semester: currentSemester,
           targetGroup: targetGroupToSave,
+          targetSelectionId: selectedAgenda?.id || null,
+          targetSelectionTitle: selectedAgenda?.title || null,
         });
         onFeedback('Jadwal latihan baru diterbitkan dan notifikasi dikirim ke tim.');
       }
@@ -748,6 +776,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       setEditingScheduleId(null);
       setSchTitle('');
       setSchNotes('');
+      setSchTargetSelectionId('');
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan jadwal.', true);
     }
@@ -1581,6 +1610,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         programs={programs}
         players={visiblePlayers}
         evaluations={evaluations}
+        teamSelections={teamSelections}
         clubSettings={clubSettings}
         currentSemester={currentSemester}
         actorName={actorName}
@@ -2146,18 +2176,22 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
   // ==================== TAB: ATTENDANCE ====================
   if (tab === 'attendance') {
+    const attendanceRosterPlayers =
+      activeSchedule && activeSchedule.targetGroup && activeSchedule.targetGroup !== 'all'
+        ? visiblePlayers.filter((p) => isPlayerTargetedBySchedule(p, activeSchedule, teamSelections))
+        : visiblePlayers;
     const sessionRecords = activeSchedule
       ? attendance.filter((a) => a.scheduleId === activeSchedule.id)
       : [];
     const recordMap = new Map(sessionRecords.map((r) => [r.playerId, r]));
     const pendingDraftCount = Object.keys(draftAttendance).length;
-    const visibleSavedCount = visiblePlayers.filter((vp) => recordMap.has(vp.id)).length;
-    const liveHadirCount = visiblePlayers.filter((vp) => {
+    const visibleSavedCount = attendanceRosterPlayers.filter((vp) => recordMap.has(vp.id)).length;
+    const liveHadirCount = attendanceRosterPlayers.filter((vp) => {
       const effectiveStatus = draftAttendance[vp.id] ?? recordMap.get(vp.id)?.status;
       return effectiveStatus === 'hadir';
     }).length;
     const normalizedAttQuery = attendanceSearch.trim().toLowerCase();
-    const filteredAttendancePlayers = visiblePlayers.filter((p) => {
+    const filteredAttendancePlayers = attendanceRosterPlayers.filter((p) => {
       if (attendanceClassFilter !== 'all' && (p.className || '').trim() !== attendanceClassFilter) {
         return false;
       }
@@ -2292,7 +2326,13 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     Daftar Hadir Real-Time
                   </h3>
                   <p className="text-xs text-slate-500">
-                    {activeSchedule ? `${activeSchedule.title} · ${activeSchedule.date}` : 'Pilih jadwal'}
+                    {activeSchedule
+                      ? `${activeSchedule.title} · ${activeSchedule.date}${
+                          activeSchedule.targetGroup && activeSchedule.targetGroup !== 'all'
+                            ? ` · Sasaran: ${scheduleTargetLabel(activeSchedule.targetGroup, activeSchedule.targetSelectionTitle)}`
+                            : ''
+                        }`
+                      : 'Pilih jadwal'}
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -2302,7 +2342,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     </span>
                   )}
                   <div className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
-                    Hadir: {liveHadirCount}/{visiblePlayers.length}
+                    Hadir: {liveHadirCount}/{attendanceRosterPlayers.length}
                   </div>
                 </div>
               </div>
@@ -2423,7 +2463,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     aria-label="Filter kelas pada daftar hadir"
                     className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-700"
                   >
-                    <option value="all">Semua Kelas ({visiblePlayers.length})</option>
+                    <option value="all">Semua Kelas ({attendanceRosterPlayers.length})</option>
                     {classBreakdown.classes.map((cls) => (
                       <option key={cls.className} value={cls.className}>
                         Kelas {cls.className} ({cls.total})
@@ -2436,7 +2476,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               {(attendanceSearch.trim() !== '' || attendanceClassFilter !== 'all') && (
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
                   <span>
-                    Menampilkan <strong className="text-slate-800">{filteredAttendancePlayers.length}</strong> dari {visiblePlayers.length} pemain
+                    Menampilkan <strong className="text-slate-800">{filteredAttendancePlayers.length}</strong> dari {attendanceRosterPlayers.length} pemain
                   </span>
                   <button
                     type="button"
@@ -2662,6 +2702,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   setSchTargetGroup(
                     isGkCoach ? 'gk' : isPutriScope ? 'putri' : isPutraScope ? 'putra' : 'all'
                   );
+                  setSchTargetSelectionId('');
                   setShowScheduleForm(!showScheduleForm);
                 }}
                 className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5"
@@ -2721,7 +2762,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 ) : (
                   <select
                     value={schTargetGroup}
-                    onChange={(e) => setSchTargetGroup(e.target.value as ScheduleTargetGroup)}
+                    onChange={(e) => {
+                      const next = e.target.value as ScheduleTargetGroup;
+                      setSchTargetGroup(next);
+                      if (next !== 'seleksi') setSchTargetSelectionId('');
+                    }}
                     aria-label="Sasaran kelompok latihan"
                     className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
                   >
@@ -2729,7 +2774,36 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     <option value="putra">Khusus Tim Putra</option>
                     <option value="putri">Khusus Tim Putri</option>
                     <option value="gk">Khusus Penjaga Gawang (GK)</option>
+                    <option value="seleksi">Khusus Tim Seleksi (...)</option>
                   </select>
+                )}
+                {!isGkCoach && schTargetGroup === 'seleksi' && (
+                  <div className="sm:col-span-2 space-y-1">
+                    <label
+                      htmlFor="sch-target-selection"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Pilih Agenda Tim Seleksi Target
+                    </label>
+                    <select
+                      id="sch-target-selection"
+                      value={schTargetSelectionId}
+                      onChange={(e) => setSchTargetSelectionId(e.target.value)}
+                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50/40 text-sm"
+                    >
+                      <option value="">Semua Pemain Terpilih (Seluruh Agenda Seleksi)</option>
+                      {teamSelections.map((sel) => (
+                        <option key={sel.id} value={sel.id}>
+                          {sel.title} · {sel.entries.length} pemain ({scheduleTargetLabel(sel.targetGroup)})
+                        </option>
+                      ))}
+                    </select>
+                    {teamSelections.length === 0 && (
+                      <p className="text-[11px] text-amber-700">
+                        Belum ada agenda Seleksi Tim. Buat daftar pemain seleksi di menu Seleksi Tim agar dapat dipilih spesifik di sini.
+                      </p>
+                    )}
+                  </div>
                 )}
                 <input
                   type="date"
@@ -2803,10 +2877,12 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                               ? 'bg-rose-100 text-rose-900 border border-rose-300'
                               : s.targetGroup === 'putra'
                                 ? 'bg-sky-100 text-sky-900 border border-sky-300'
-                                : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                : s.targetGroup === 'seleksi'
+                                  ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
                         }`}
                       >
-                        {scheduleTargetLabel(s.targetGroup)}
+                        {scheduleTargetLabel(s.targetGroup, s.targetSelectionTitle)}
                       </span>
                     </div>
                     <h3 className="font-display font-bold text-base text-slate-900 mt-1">{s.title}</h3>
@@ -2835,6 +2911,9 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                           setSchTitle(s.title);
                           setSchType(s.activityType);
                           setSchTargetGroup(isGkCoach ? 'gk' : s.targetGroup || 'all');
+                          setSchTargetSelectionId(
+                            !isGkCoach && s.targetGroup === 'seleksi' ? s.targetSelectionId || '' : ''
+                          );
                           setSchDate(s.date);
                           setSchStart(s.startTime);
                           setSchEnd(s.endTime);

@@ -45,7 +45,7 @@ import {
 } from '../lib/firestoreStore';
 import { calculateFutOvr } from '../lib/futAttributes';
 import { compressImageFileToDataUrl } from '../lib/imageUtils';
-import { scheduleTargetLabel } from '../lib/coachOrder';
+import { isPlayerTargetedBySchedule, scheduleTargetLabel } from '../lib/coachOrder';
 
 export type PlayerTab = 'home' | 'attendance' | 'schedule' | 'report' | 'gallery' | 'coaches';
 
@@ -138,14 +138,22 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
     };
   }, [allPlayers, player.position]);
 
-  const activeSession = schedules.find((s) => {
-    if (s.status !== 'berlangsung' || !s.activeSessionToken) return false;
-    const tg = s.targetGroup || 'all';
-    if (tg === 'gk') return player.position === 'GK';
-    if (tg === 'putra') return player.gender !== 'Putri';
-    if (tg === 'putri') return player.gender === 'Putri';
-    return true;
-  });
+  const playerTargetedSchedules = useMemo(
+    () => schedules.filter((s) => isPlayerTargetedBySchedule(player, s, teamSelections)),
+    [schedules, player, teamSelections]
+  );
+
+  const playerVisibleBoardSchedules = useMemo(
+    () =>
+      schedules.filter(
+        (s) => s.targetGroup !== 'seleksi' || isPlayerTargetedBySchedule(player, s, teamSelections)
+      ),
+    [schedules, player, teamSelections]
+  );
+
+  const activeSession = playerTargetedSchedules.find(
+    (s) => s.status === 'berlangsung' && Boolean(s.activeSessionToken)
+  );
   const myActiveAttendance = activeSession
     ? attendance.find((a) => a.scheduleId === activeSession.id && a.playerId === player.id)
     : undefined;
@@ -672,7 +680,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
               {/* Semester Attendance Ring */}
               <AttendanceAnalyticsCard
                 playerId={player.id}
-                schedules={schedules}
+                schedules={playerTargetedSchedules}
                 attendance={attendance}
                 semester={currentSemester}
               />
@@ -731,7 +739,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
   }
 
   if (tab === 'attendance') {
-    const relevantSchedules = schedules.filter((s) => s.status !== 'dibatalkan');
+    const relevantSchedules = playerTargetedSchedules.filter((s) => s.status !== 'dibatalkan');
     const myAttMap = new Map(attendance.filter((a) => a.playerId === player.id).map((a) => [a.scheduleId, a]));
 
     return (
@@ -802,7 +810,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
         {/* Semester Attendance Analytics + Table */}
         <AttendanceAnalyticsCard
           playerId={player.id}
-          schedules={schedules}
+          schedules={playerTargetedSchedules}
           attendance={attendance}
           semester={currentSemester}
         />
@@ -863,7 +871,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 space-y-4">
           <h2 className="font-display font-bold text-xl text-slate-900">Jadwal Latihan & Pertandingan</h2>
-          {schedules.map((s) => (
+          {playerVisibleBoardSchedules.map((s) => (
             <div key={s.id} className="bg-white border border-slate-200 rounded-2xl p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -885,8 +893,14 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
                       {s.status.toUpperCase()}
                     </span>
                     {s.targetGroup && s.targetGroup !== 'all' && (
-                      <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-bold uppercase tracking-wider">
-                        {scheduleTargetLabel(s.targetGroup)}
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
+                          s.targetGroup === 'seleksi'
+                            ? 'bg-emerald-100 border border-emerald-300 text-emerald-900'
+                            : 'bg-amber-50 border border-amber-200 text-amber-900'
+                        }`}
+                      >
+                        {scheduleTargetLabel(s.targetGroup, s.targetSelectionTitle)}
                       </span>
                     )}
                   </div>

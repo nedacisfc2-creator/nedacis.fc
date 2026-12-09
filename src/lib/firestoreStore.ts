@@ -61,6 +61,7 @@ import type {
   SessionUser,
   SkillEvaluation,
   TeamSelection,
+  TeamTargetGroup,
   TrainingDrill,
   TrainingProgram,
   TrainingSchedule,
@@ -254,11 +255,18 @@ function docToGallery(id: string, d: Record<string, unknown>): GalleryItem {
 
 function normalizeTargetGroup(val: unknown): ScheduleTargetGroup {
   const raw = String(val || '').trim().toLowerCase();
+  if (raw === 'putra' || raw === 'putri' || raw === 'gk' || raw === 'seleksi') return raw;
+  return 'all';
+}
+
+function normalizeTeamTargetGroup(val: unknown): TeamTargetGroup {
+  const raw = String(val || '').trim().toLowerCase();
   if (raw === 'putra' || raw === 'putri' || raw === 'gk') return raw;
   return 'all';
 }
 
 function docToSchedule(id: string, d: Record<string, unknown>): TrainingSchedule {
+  const targetGroup = normalizeTargetGroup(d.targetGroup);
   return {
     id: String(d.id || id),
     title: String(d.title || ''),
@@ -275,7 +283,11 @@ function docToSchedule(id: string, d: Record<string, unknown>): TrainingSchedule
       ? d.status
       : 'terjadwal') as ScheduleStatus,
     semester: String(d.semester || DEFAULT_SEMESTER),
-    targetGroup: normalizeTargetGroup(d.targetGroup),
+    targetGroup,
+    targetSelectionId:
+      targetGroup === 'seleksi' && d.targetSelectionId ? String(d.targetSelectionId) : null,
+    targetSelectionTitle:
+      targetGroup === 'seleksi' && d.targetSelectionTitle ? String(d.targetSelectionTitle) : null,
     programId: d.programId ? String(d.programId) : null,
     activeSessionToken: d.activeSessionToken ? String(d.activeSessionToken) : null,
     sessionActivatedAt: d.sessionActivatedAt ? String(d.sessionActivatedAt) : null,
@@ -340,7 +352,7 @@ function docToTeamSelection(id: string, d: Record<string, unknown>): TeamSelecti
     eventType,
     eventDate: String(d.eventDate || ''),
     location: String(d.location || ''),
-    targetGroup: normalizeTargetGroup(d.targetGroup),
+    targetGroup: normalizeTeamTargetGroup(d.targetGroup),
     status,
     notes: String(d.notes || ''),
     entries,
@@ -3144,11 +3156,21 @@ export async function convertProgramToSchedule(
     semester: string;
     repeatWeeks?: number;
     targetGroup?: ScheduleTargetGroup;
+    targetSelectionId?: string | null;
+    targetSelectionTitle?: string | null;
   }
 ): Promise<void> {
   const weeks = Math.max(1, Math.min(8, Number(input.repeatWeeks) || 1));
   const baseDate = new Date(`${input.date}T00:00:00`);
   const targetGroup = normalizeTargetGroup(input.targetGroup ?? program.targetGroup);
+  const targetSelectionId =
+    targetGroup === 'seleksi' && input.targetSelectionId
+      ? input.targetSelectionId.trim().slice(0, 128)
+      : null;
+  const targetSelectionTitle =
+    targetGroup === 'seleksi' && input.targetSelectionTitle
+      ? input.targetSelectionTitle.trim().slice(0, 160)
+      : null;
   const notes = `Program: ${program.focusArea} | Target: ${program.targetAttributes.join(', ')} | ${program.objective}`.slice(0, 600);
   const batch = writeBatch(db);
 
@@ -3169,6 +3191,8 @@ export async function convertProgramToSchedule(
       status: 'terjadwal',
       semester: input.semester.slice(0, 40) || DEFAULT_SEMESTER,
       targetGroup,
+      targetSelectionId,
+      targetSelectionTitle,
       programId: program.id,
       activeSessionToken: null,
       sessionActivatedAt: null,
@@ -3231,7 +3255,7 @@ export async function createTeamSelection(input: {
   eventType: SelectionEventType;
   eventDate: string;
   location: string;
-  targetGroup: ScheduleTargetGroup;
+  targetGroup: TeamTargetGroup;
   status: SelectionStatus;
   notes: string;
   entries: SelectedPlayerEntry[];
@@ -3243,7 +3267,7 @@ export async function createTeamSelection(input: {
     input.eventType === 'pertandingan' || input.eventType === 'ujicoba' ? input.eventType : 'turnamen';
   const eventDate = input.eventDate.trim().slice(0, 30);
   const location = input.location.trim().slice(0, 160);
-  const targetGroup = normalizeTargetGroup(input.targetGroup);
+  const targetGroup = normalizeTeamTargetGroup(input.targetGroup);
   const status: SelectionStatus = input.status === 'final' ? 'final' : 'draft';
   const notes = input.notes.trim().slice(0, 600);
   const entries = sanitizeSelectionEntries(input.entries);
@@ -3299,7 +3323,7 @@ export async function updateTeamSelection(
     eventType: SelectionEventType;
     eventDate: string;
     location: string;
-    targetGroup: ScheduleTargetGroup;
+    targetGroup: TeamTargetGroup;
     status: SelectionStatus;
     notes: string;
     entries: SelectedPlayerEntry[];
@@ -3320,7 +3344,7 @@ export async function updateTeamSelection(
     eventType,
     eventDate,
     location,
-    targetGroup: normalizeTargetGroup(input.targetGroup),
+    targetGroup: normalizeTeamTargetGroup(input.targetGroup),
     status,
     notes: input.notes.trim().slice(0, 600),
     entries,
@@ -3363,9 +3387,19 @@ export async function createSchedule(input: {
   notes: string;
   semester: string;
   targetGroup?: ScheduleTargetGroup;
+  targetSelectionId?: string | null;
+  targetSelectionTitle?: string | null;
 }): Promise<void> {
   const id = makeId('sch');
   const targetGroup = normalizeTargetGroup(input.targetGroup);
+  const targetSelectionId =
+    targetGroup === 'seleksi' && input.targetSelectionId
+      ? input.targetSelectionId.trim().slice(0, 128)
+      : null;
+  const targetSelectionTitle =
+    targetGroup === 'seleksi' && input.targetSelectionTitle
+      ? input.targetSelectionTitle.trim().slice(0, 160)
+      : null;
   await setDoc(doc(db, 'schedules', id), {
     id,
     title: input.title.trim().slice(0, 160),
@@ -3379,6 +3413,8 @@ export async function createSchedule(input: {
     status: 'terjadwal',
     semester: input.semester.slice(0, 40) || DEFAULT_SEMESTER,
     targetGroup,
+    targetSelectionId,
+    targetSelectionTitle,
     programId: null,
     activeSessionToken: null,
     sessionActivatedAt: null,
@@ -3407,9 +3443,19 @@ export async function updateSchedule(
     notes: string;
     status: ScheduleStatus;
     targetGroup?: ScheduleTargetGroup;
+    targetSelectionId?: string | null;
+    targetSelectionTitle?: string | null;
   }
 ): Promise<void> {
   const targetGroup = normalizeTargetGroup(input.targetGroup);
+  const targetSelectionId =
+    targetGroup === 'seleksi' && input.targetSelectionId
+      ? input.targetSelectionId.trim().slice(0, 128)
+      : null;
+  const targetSelectionTitle =
+    targetGroup === 'seleksi' && input.targetSelectionTitle
+      ? input.targetSelectionTitle.trim().slice(0, 160)
+      : null;
   await updateDoc(doc(db, 'schedules', id), {
     title: input.title.trim().slice(0, 160),
     activityType: input.activityType,
@@ -3421,6 +3467,8 @@ export async function updateSchedule(
     notes: input.notes.trim().slice(0, 600),
     status: input.status,
     targetGroup,
+    targetSelectionId,
+    targetSelectionTitle,
     updatedAt: serverTimestamp(),
   });
 }
@@ -3561,6 +3609,49 @@ export async function scanSessionAttendance(
   const sch = docToSchedule(schSnap.id, schSnap.data() as Record<string, unknown>);
   if (sch.status !== 'berlangsung' || !sch.activeSessionToken || sch.activeSessionToken !== token) {
     throw new Error('QR Sesi sudah kedaluwarsa atau sesi absensi belum dibuka pelatih.');
+  }
+
+  const tg = sch.targetGroup || 'all';
+  if (tg === 'gk' && player.position !== 'GK') {
+    throw new Error('Sesi absensi ini khusus untuk Penjaga Gawang (GK).');
+  }
+  if (tg === 'putra' && player.gender === 'Putri') {
+    throw new Error('Sesi absensi ini khusus untuk Tim Putra.');
+  }
+  if (tg === 'putri' && player.gender !== 'Putri') {
+    throw new Error('Sesi absensi ini khusus untuk Tim Putri.');
+  }
+  if (tg === 'seleksi') {
+    if (sch.targetSelectionId) {
+      let eligible = false;
+      try {
+        const selSnap = await getDoc(doc(db, 'teamSelections', sch.targetSelectionId));
+        if (selSnap.exists()) {
+          const selData = selSnap.data() as Record<string, unknown>;
+          const ids = Array.isArray(selData.selectedPlayerIds) ? selData.selectedPlayerIds : [];
+          eligible = ids.includes(player.id);
+        }
+      } catch {
+        eligible = false;
+      }
+      if (!eligible) {
+        throw new Error(
+          sch.targetSelectionTitle
+            ? `Sesi absensi ini khusus pemain terpilih pada Tim Seleksi (${sch.targetSelectionTitle}).`
+            : 'Sesi absensi ini khusus pemain terpilih pada Tim Seleksi yang ditetapkan.'
+        );
+      }
+    } else {
+      const selQ = query(
+        collection(db, 'teamSelections'),
+        where('selectedPlayerIds', 'array-contains', player.id),
+        limit(1)
+      );
+      const selSnaps = await getDocs(selQ);
+      if (selSnaps.empty) {
+        throw new Error('Sesi absensi ini khusus pemain yang tergabung dalam Tim Seleksi.');
+      }
+    }
   }
 
   const attId = sanitizeDocId(`${scheduleId}__${player.id}`, 'att');
@@ -4168,7 +4259,7 @@ export async function restoreFirestoreBackup(payload: Record<string, unknown>): 
         : 'turnamen',
       eventDate: String(ts.eventDate || '').slice(0, 30),
       location: String(ts.location || '').slice(0, 160),
-      targetGroup: normalizeTargetGroup(ts.targetGroup),
+      targetGroup: normalizeTeamTargetGroup(ts.targetGroup),
       status: ts.status === 'final' ? 'final' : 'draft',
       notes: String(ts.notes || '').slice(0, 600),
       entries: cleanEntries,
@@ -4184,6 +4275,7 @@ export async function restoreFirestoreBackup(payload: Record<string, unknown>): 
     const s = item as Record<string, unknown>;
     if (!s.title) continue;
     const sid = sanitizeDocId(String(s.id || makeId('sch')), 'sch');
+    const restoredTargetGroup = normalizeTargetGroup(s.targetGroup);
     await queueSet(doc(db, 'schedules', sid), {
       id: sid,
       title: String(s.title).slice(0, 160),
@@ -4200,7 +4292,15 @@ export async function restoreFirestoreBackup(payload: Record<string, unknown>): 
         ? String(s.status)
         : 'terjadwal',
       semester: String(s.semester || DEFAULT_SEMESTER).slice(0, 40),
-      targetGroup: normalizeTargetGroup(s.targetGroup),
+      targetGroup: restoredTargetGroup,
+      targetSelectionId:
+        restoredTargetGroup === 'seleksi' && s.targetSelectionId
+          ? sanitizeDocId(String(s.targetSelectionId), 'sel')
+          : null,
+      targetSelectionTitle:
+        restoredTargetGroup === 'seleksi' && s.targetSelectionTitle
+          ? String(s.targetSelectionTitle).slice(0, 160)
+          : null,
       programId: s.programId ? sanitizeDocId(String(s.programId), 'prg') : null,
       activeSessionToken: null,
       sessionActivatedAt: null,

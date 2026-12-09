@@ -296,7 +296,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'title', 'activityType', 'date', 'startTime', 'endTime',
-          'location', 'coachName', 'notes', 'status', 'semester', 'targetGroup', 'programId',
+          'location', 'coachName', 'notes', 'status', 'semester', 'targetGroup',
+          'targetSelectionId', 'targetSelectionTitle', 'programId',
           'activeSessionToken', 'sessionActivatedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -310,7 +311,9 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 600
         && data.status in ['terjadwal', 'berlangsung', 'diubah', 'dibatalkan', 'selesai']
         && data.semester is string && data.semester.size() <= 40
-        && (!('targetGroup' in data) || data.targetGroup == null || data.targetGroup in ['all', 'putra', 'putri', 'gk'])
+        && (!('targetGroup' in data) || data.targetGroup == null || data.targetGroup in ['all', 'putra', 'putri', 'gk', 'seleksi'])
+        && (!('targetSelectionId' in data) || data.targetSelectionId == null || (data.targetSelectionId is string && data.targetSelectionId.size() <= 128))
+        && (!('targetSelectionTitle' in data) || data.targetSelectionTitle == null || (data.targetSelectionTitle is string && data.targetSelectionTitle.size() <= 160))
         && (!('programId' in data) || data.programId == null || (data.programId is string && data.programId.size() <= 128))
         && (!('activeSessionToken' in data) || data.activeSessionToken == null || (data.activeSessionToken is string && data.activeSessionToken.size() <= 128))
         && (!('sessionActivatedAt' in data) || data.sessionActivatedAt == null || (data.sessionActivatedAt is string && data.sessionActivatedAt.size() <= 40))
@@ -341,7 +344,7 @@ service cloud.firestore {
         && data.drills is list && data.drills.size() <= 15 && (data.drills.size() == 0 || data.drills[0] is map)
         && data.createdBy is string && data.createdBy.size() <= 100
         && data.source in ['manual', 'ai']
-        && (!('targetGroup' in data) || data.targetGroup == null || data.targetGroup in ['all', 'putra', 'putri', 'gk'])
+        && (!('targetGroup' in data) || data.targetGroup == null || data.targetGroup in ['all', 'putra', 'putri', 'gk', 'seleksi'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

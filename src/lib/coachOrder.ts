@@ -1,4 +1,12 @@
-import type { CoachSpecialty, ScheduleTargetGroup, UserRole } from '../types.ts';
+import type {
+  CoachSpecialty,
+  Player,
+  ScheduleTargetGroup,
+  TeamSelection,
+  TeamTargetGroup,
+  TrainingSchedule,
+  UserRole,
+} from '../types.ts';
 
 export function normalizeCoachSpecialty(
   val: unknown
@@ -48,14 +56,17 @@ export function canManageGkSchedules(role: UserRole, specialty?: CoachSpecialty)
   return role === 'coach' && specialty === 'gk';
 }
 
-export function coachTeamScope(specialty?: CoachSpecialty): ScheduleTargetGroup {
+export function coachTeamScope(specialty?: CoachSpecialty): TeamTargetGroup {
   if (specialty === 'gk') return 'gk';
   if (specialty === 'putri' || specialty === 'asisten_putri') return 'putri';
   if (specialty === 'putra' || specialty === 'asisten_putra') return 'putra';
   return 'all';
 }
 
-export function scheduleTargetLabel(targetGroup?: ScheduleTargetGroup): string {
+export function scheduleTargetLabel(
+  targetGroup?: ScheduleTargetGroup,
+  targetSelectionTitle?: string | null
+): string {
   switch (targetGroup) {
     case 'gk':
       return 'Khusus Penjaga Gawang (GK)';
@@ -63,10 +74,38 @@ export function scheduleTargetLabel(targetGroup?: ScheduleTargetGroup): string {
       return 'Tim Putra';
     case 'putri':
       return 'Tim Putri';
+    case 'seleksi': {
+      const clean = (targetSelectionTitle || '').trim();
+      return clean ? `Tim Seleksi (${clean})` : 'Tim Seleksi';
+    }
     case 'all':
     default:
       return 'Semua Tim';
   }
+}
+
+export function isPlayerTargetedBySchedule(
+  player: Pick<Player, 'id' | 'gender' | 'position'>,
+  schedule: Pick<TrainingSchedule, 'targetGroup' | 'targetSelectionId'>,
+  teamSelections: Pick<TeamSelection, 'id' | 'entries' | 'selectedPlayerIds'>[] = []
+): boolean {
+  const tg = schedule.targetGroup || 'all';
+  if (tg === 'gk') return player.position === 'GK';
+  if (tg === 'putra') return player.gender !== 'Putri';
+  if (tg === 'putri') return player.gender === 'Putri';
+  if (tg === 'seleksi') {
+    const matchesSelection = (sel: Pick<TeamSelection, 'entries' | 'selectedPlayerIds'>) =>
+      (Array.isArray(sel.selectedPlayerIds) && sel.selectedPlayerIds.includes(player.id)) ||
+      sel.entries.some((e) => e.playerId === player.id);
+
+    if (schedule.targetSelectionId) {
+      const targetSel = teamSelections.find((ts) => ts.id === schedule.targetSelectionId);
+      if (!targetSel) return false;
+      return matchesSelection(targetSel);
+    }
+    return teamSelections.some(matchesSelection);
+  }
+  return true;
 }
 
 export function inferCoachPriority(title: string, specialty: CoachSpecialty): number {

@@ -65,7 +65,8 @@ export interface Player {
 }
 
 export type CoachSpecialty = 'putra' | 'putri' | 'asisten_putra' | 'asisten_putri' | 'gk' | 'all';
-export type ScheduleTargetGroup = 'all' | 'putra' | 'putri' | 'gk';
+export type TeamTargetGroup = 'all' | 'putra' | 'putri' | 'gk';
+export type ScheduleTargetGroup = TeamTargetGroup | 'seleksi';
 
 export interface CoachActivityPhoto {
   id: string;
@@ -120,6 +121,8 @@ export interface TrainingSchedule {
   status: ScheduleStatus;
   semester: string;
   targetGroup?: ScheduleTargetGroup;
+  targetSelectionId?: string | null;
+  targetSelectionTitle?: string | null;
   programId?: string | null;
   activeSessionToken: string | null;
   sessionActivatedAt: string | null;
@@ -246,7 +249,7 @@ export interface TeamSelection {
   eventType: SelectionEventType;
   eventDate: string;
   location: string;
-  targetGroup: ScheduleTargetGroup;
+  targetGroup: TeamTargetGroup;
   status: SelectionStatus;
   notes: string;
   entries: SelectedPlayerEntry[];

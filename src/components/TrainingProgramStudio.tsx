@@ -18,6 +18,7 @@ import type {
   Player,
   ScheduleTargetGroup,
   SkillEvaluation,
+  TeamSelection,
   TrainingDrill,
   TrainingProgram,
   UserRole,
@@ -41,6 +42,7 @@ interface TrainingProgramStudioProps {
   programs: TrainingProgram[];
   players: Player[];
   evaluations: SkillEvaluation[];
+  teamSelections?: TeamSelection[];
   currentSemester: string;
   actorName: string;
   clubSettings: ClubSettings;
@@ -124,6 +126,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
   programs,
   players,
   evaluations,
+  teamSelections = [],
   currentSemester,
   actorName,
   clubSettings,
@@ -188,6 +191,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
   const [schLocation, setSchLocation] = useState(`Lapangan Futsal ${clubSettings.schoolName}`);
   const [schType, setSchType] = useState<ActivityType>('latihan_rutin');
   const [schTargetGroup, setSchTargetGroup] = useState<ScheduleTargetGroup>(defaultTargetGroup);
+  const [schTargetSelectionId, setSchTargetSelectionId] = useState<string>('');
   const [repeatWeeks, setRepeatWeeks] = useState(1);
   const [converting, setConverting] = useState(false);
 
@@ -226,7 +230,11 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
         level: aiLevel,
         durationMinutes: aiDuration,
         specialNotes: aiNotes,
-        targetFocus: isGkCoach ? 'gk' : effectiveTargetGroup,
+        targetFocus: isGkCoach
+          ? 'gk'
+          : effectiveTargetGroup === 'seleksi'
+            ? 'all'
+            : effectiveTargetGroup,
         players,
         recentPrograms: programs,
         recentEvaluations: evaluations,
@@ -284,6 +292,10 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
     if (!scheduleProgram || !canScheduleFromProgram) return;
     setConverting(true);
     const chosenGroup: ScheduleTargetGroup = isGkCoach ? 'gk' : schTargetGroup;
+    const chosenSelection =
+      chosenGroup === 'seleksi' && schTargetSelectionId
+        ? teamSelections.find((ts) => ts.id === schTargetSelectionId)
+        : undefined;
     try {
       await convertProgramToSchedule(scheduleProgram, {
         date: schDate,
@@ -295,6 +307,8 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
         semester: currentSemester,
         repeatWeeks,
         targetGroup: chosenGroup,
+        targetSelectionId: chosenSelection?.id || null,
+        targetSelectionTitle: chosenSelection?.title || null,
       });
       setScheduleProgram(null);
       onFeedback(
@@ -612,6 +626,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
                   <option value="putra">Khusus Tim Putra</option>
                   <option value="putri">Khusus Tim Putri</option>
                   <option value="gk">Khusus Penjaga Gawang (GK)</option>
+                  <option value="seleksi">Khusus Tim Seleksi (...)</option>
                 </select>
               )}
             </div>
@@ -866,7 +881,9 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
                                 ? 'bg-rose-100 text-rose-900 border border-rose-300'
                                 : prg.targetGroup === 'putra'
                                   ? 'bg-sky-100 text-sky-900 border border-sky-300'
-                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                  : prg.targetGroup === 'seleksi'
+                                    ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                                    : 'bg-slate-100 text-slate-700 border border-slate-200'
                           }`}
                         >
                           {scheduleTargetLabel(prg.targetGroup)}
@@ -891,6 +908,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
                           onClick={() => {
                             setScheduleProgram(prg);
                             setSchTargetGroup(isGkCoach ? 'gk' : prg.targetGroup || defaultTargetGroup);
+                            setSchTargetSelectionId('');
                             setSchLocation(`Lapangan Futsal ${clubSettings.schoolName}`);
                           }}
                           className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
@@ -1036,16 +1054,40 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
                 ) : (
                   <select
                     value={schTargetGroup}
-                    onChange={(e) => setSchTargetGroup(e.target.value as ScheduleTargetGroup)}
+                    onChange={(e) => {
+                      const next = e.target.value as ScheduleTargetGroup;
+                      setSchTargetGroup(next);
+                      if (next !== 'seleksi') setSchTargetSelectionId('');
+                    }}
                     className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-xs font-medium bg-white"
                   >
                     <option value="all">Seluruh Tim (Putra & Putri)</option>
                     <option value="putra">Khusus Tim Putra</option>
                     <option value="putri">Khusus Tim Putri</option>
                     <option value="gk">Khusus Penjaga Gawang (GK)</option>
+                    <option value="seleksi">Khusus Tim Seleksi (...)</option>
                   </select>
                 )}
               </div>
+              {!isGkCoach && schTargetGroup === 'seleksi' && (
+                <div className="col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Pilih Agenda Tim Seleksi
+                  </label>
+                  <select
+                    value={schTargetSelectionId}
+                    onChange={(e) => setSchTargetSelectionId(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50/40 text-xs font-medium bg-white"
+                  >
+                    <option value="">Semua Pemain Terpilih (Seluruh Agenda Seleksi)</option>
+                    {teamSelections.map((sel) => (
+                      <option key={sel.id} value={sel.id}>
+                        {sel.title} · {sel.entries.length} pemain ({scheduleTargetLabel(sel.targetGroup)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Jenis Kegiatan</label>
                 <select
