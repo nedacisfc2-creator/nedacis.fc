@@ -2138,7 +2138,9 @@ export async function markNotificationRead(notifId: string, userKey: string): Pr
 }
 
 export async function markAllNotificationsRead(notifications: AppNotification[], userKey: string): Promise<void> {
-  const unread = notifications.filter((n) => !n.readBy.includes(userKey));
+  const unread = notifications.filter(
+    (n) => !n.readBy.includes(userKey) && n.readBy.length < 200
+  );
   if (unread.length === 0) return;
   const batch = writeBatch(db);
   for (const n of unread.slice(0, 100)) {
@@ -3470,6 +3472,13 @@ export async function updateSchedule(
     targetSelectionId,
     targetSelectionTitle,
     updatedAt: serverTimestamp(),
+  });
+
+  await pushNotification({
+    targetRole: 'all',
+    type: 'jadwal',
+    title: `Perubahan Jadwal: ${input.title}`,
+    message: `${input.date} pukul ${input.startTime}–${input.endTime} di ${input.location}.`,
   });
 }
 

@@ -73,6 +73,7 @@ function AppShell() {
   );
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [optimisticReadNotifIds, setOptimisticReadNotifIds] = useState<string[]>([]);
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
   const [pushPerm, setPushPerm] = useState<NotificationPermission>(
     typeof window !== 'undefined' && 'Notification' in window ? window.Notification.permission : 'default'
@@ -82,6 +83,7 @@ function AppShell() {
   const activeUnsubRef = useRef<(() => void) | null>(null);
   const authEpochRef = useRef(0);
   const isLoggingOutRef = useRef(false);
+  const markingScheduleIdsRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((msg: string, isError = false) => {
     setToast({ msg, isError });
@@ -131,6 +133,8 @@ function AppShell() {
     setAdminCodeVerified(false);
     setUser(null);
     setStore(createEmptyStoreState());
+    setOptimisticReadNotifIds([]);
+    markingScheduleIdsRef.current.clear();
     setDataLoaded(false);
     setResolvingAccount(false);
     setMobileMoreOpen(false);
@@ -265,6 +269,8 @@ function AppShell() {
     setResolvingAccount(false);
     setAuthReady(true);
     setUser(sessionUser);
+    setOptimisticReadNotifIds([]);
+    markingScheduleIdsRef.current.clear();
     setPlayerTab('home');
     setStaffTab('overview');
     setMobileMoreOpen(false);
@@ -306,13 +312,53 @@ function AppShell() {
     }
   };
 
+  const unreadScheduleNotifs = useMemo(() => {
+    if (!user) return [];
+    const optSet = new Set(optimisticReadNotifIds);
+    return store.notifications.filter(
+      (n) => n.type === 'jadwal' && !n.readBy.includes(user.userKey) && !optSet.has(n.id)
+    );
+  }, [store.notifications, user, optimisticReadNotifIds]);
+
+  const hasUnreadSchedule = unreadScheduleNotifs.length > 0;
+
   const unreadCount = useMemo(() => {
     if (!user) return 0;
-    return store.notifications.filter((n) => !n.readBy.includes(user.userKey)).length;
-  }, [store.notifications, user]);
+    const optSet = new Set(optimisticReadNotifIds);
+    return store.notifications.filter(
+      (n) => !n.readBy.includes(user.userKey) && !optSet.has(n.id)
+    ).length;
+  }, [store.notifications, user, optimisticReadNotifIds]);
+
+  const isScheduleTabActive =
+    Boolean(user) &&
+    dataLoaded &&
+    (user?.role === 'player' ? playerTab === 'schedule' : staffTab === 'schedule');
+
+  useEffect(() => {
+    if (!user || !isScheduleTabActive || unreadScheduleNotifs.length === 0) return;
+    const toMark = unreadScheduleNotifs.filter((n) => !markingScheduleIdsRef.current.has(n.id));
+    if (toMark.length === 0) return;
+
+    toMark.forEach((n) => markingScheduleIdsRef.current.add(n.id));
+    const ids = toMark.map((n) => n.id);
+    setOptimisticReadNotifIds((prev) => Array.from(new Set([...prev, ...ids])));
+
+    markAllNotificationsRead(toMark, user.userKey)
+      .catch(() => {})
+      .finally(() => {
+        ids.forEach((id) => markingScheduleIdsRef.current.delete(id));
+      });
+  }, [user, isScheduleTabActive, unreadScheduleNotifs]);
 
   const markAllRead = async () => {
     if (!user) return;
+    const unreadIds = store.notifications
+      .filter((n) => !n.readBy.includes(user.userKey))
+      .map((n) => n.id);
+    if (unreadIds.length > 0) {
+      setOptimisticReadNotifIds((prev) => Array.from(new Set([...prev, ...unreadIds])));
+    }
     await markAllNotificationsRead(store.notifications, user.userKey).catch(() => {});
   };
 
@@ -439,36 +485,70 @@ function AppShell() {
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {user.role === 'player'
-            ? playerNavItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setPlayerTab(item.id)}
-                  className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors whitespace-nowrap ${
-                    playerTab === item.id
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))
-            : staffNavItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setStaffTab(item.id)}
-                  className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors whitespace-nowrap ${
-                    staffTab === item.id
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))}
+            ? playerNavItems.map((item) => {
+                const showScheduleDot = item.id === 'schedule' && hasUnreadSchedule;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setPlayerTab(item.id)}
+                    className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors whitespace-nowrap ${
+                      playerTab === item.id
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    <span className="relative inline-flex shrink-0">
+                      {item.icon}
+                      {showScheduleDot && (
+                        <span
+                          aria-label="Jadwal baru belum dibaca"
+                          className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-900"
+                        />
+                      )}
+                    </span>
+                    <span className="flex-1 text-left">{item.label}</span>
+                    {showScheduleDot && (
+                      <span className="relative flex h-2.5 w-2.5 shrink-0">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            : staffNavItems.map((item) => {
+                const showScheduleDot = item.id === 'schedule' && hasUnreadSchedule;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setStaffTab(item.id)}
+                    className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors whitespace-nowrap ${
+                      staffTab === item.id
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    <span className="relative inline-flex shrink-0">
+                      {item.icon}
+                      {showScheduleDot && (
+                        <span
+                          aria-label="Jadwal baru belum dibaca"
+                          className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-900"
+                        />
+                      )}
+                    </span>
+                    <span className="flex-1 text-left">{item.label}</span>
+                    {showScheduleDot && (
+                      <span className="relative flex h-2.5 w-2.5 shrink-0">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
         </nav>
 
         <div className="p-4 border-t border-slate-800 space-y-3">
@@ -525,7 +605,12 @@ function AppShell() {
               aria-label="Buka Notifikasi"
               className="relative min-h-[40px] min-w-[40px] px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-center gap-1.5 transition-colors"
             >
-              <Bell className="w-4 h-4" />
+              <span className="relative inline-flex">
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />
+                )}
+              </span>
               {unreadCount > 0 && (
                 <span className="font-mono text-xs font-bold text-rose-600 tabular-nums">{unreadCount}</span>
               )}
@@ -618,6 +703,7 @@ function AppShell() {
           <>
             {mobilePlayerPrimary.map((item) => {
               const active = playerTab === item.id && !mobileMoreOpen;
+              const showScheduleDot = item.id === 'schedule' && hasUnreadSchedule;
               return (
                 <button
                   key={item.id}
@@ -630,7 +716,15 @@ function AppShell() {
                     active ? 'text-emerald-600' : 'text-slate-500'
                   }`}
                 >
-                  {item.icon}
+                  <span className="relative inline-flex">
+                    {item.icon}
+                    {showScheduleDot && (
+                      <span
+                        aria-label="Jadwal baru belum dibaca"
+                        className="absolute -top-0.5 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white"
+                      />
+                    )}
+                  </span>
                   <span className="whitespace-nowrap">{item.label}</span>
                 </button>
               );
@@ -650,6 +744,7 @@ function AppShell() {
           <>
             {mobileStaffPrimary.map((item) => {
               const active = staffTab === item.id && !mobileMoreOpen;
+              const showScheduleDot = item.id === 'schedule' && hasUnreadSchedule;
               return (
                 <button
                   key={item.id}
@@ -662,7 +757,15 @@ function AppShell() {
                     active ? 'text-emerald-600' : 'text-slate-500'
                   }`}
                 >
-                  {item.icon}
+                  <span className="relative inline-flex">
+                    {item.icon}
+                    {showScheduleDot && (
+                      <span
+                        aria-label="Jadwal baru belum dibaca"
+                        className="absolute -top-0.5 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white"
+                      />
+                    )}
+                  </span>
                   <span className="whitespace-nowrap">{item.label}</span>
                 </button>
               );
@@ -775,7 +878,7 @@ function AppShell() {
                 <div className="p-8 text-center text-sm text-slate-500">Belum ada notifikasi.</div>
               ) : (
                 notifications.map((n) => {
-                  const isRead = n.readBy.includes(user.userKey);
+                  const isRead = n.readBy.includes(user.userKey) || optimisticReadNotifIds.includes(n.id);
                   return (
                     <div key={n.id} className={`p-4 ${isRead ? 'bg-white' : 'bg-emerald-50/50'}`}>
                       <div className="flex items-center justify-between gap-2">
