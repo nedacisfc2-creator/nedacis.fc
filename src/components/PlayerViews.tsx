@@ -4,10 +4,12 @@ import {
   CheckCircle2,
   Clock,
   FileDown,
+  Film,
   Images,
   MapPin,
   Megaphone,
   Pencil,
+  Play,
   QrCode,
   RefreshCw,
   Save,
@@ -23,6 +25,7 @@ import type {
   Coach,
   FutsalPosition,
   GalleryItem,
+  MatchAnalysis,
   Player,
   SelectedPlayerEntry,
   SelectionSquadGroup,
@@ -35,6 +38,7 @@ import { FutCard } from './FutCard';
 import { AttendanceAnalyticsCard, FutRadarChart, OvrTrendChart } from './PerformanceCharts';
 import { QrCameraScanner, QrDisplay } from './QrComponents';
 import { CoachBiodataView, GalleryView } from './ShowcaseViews';
+import { MatchAnalysisPlayerDetail } from './MatchAnalysisView';
 import { downloadPlayerReportPdf, positionLabel } from '../lib/exportUtils';
 import { getFutAttributesForPosition } from '../lib/futAttributes';
 import {
@@ -47,7 +51,7 @@ import { calculateFutOvr } from '../lib/futAttributes';
 import { compressImageFileToDataUrl } from '../lib/imageUtils';
 import { isPlayerTargetedBySchedule, scheduleTargetLabel } from '../lib/coachOrder';
 
-export type PlayerTab = 'home' | 'attendance' | 'schedule' | 'report' | 'gallery' | 'coaches';
+export type PlayerTab = 'home' | 'attendance' | 'schedule' | 'tactics' | 'report' | 'gallery' | 'coaches';
 
 interface PlayerViewsProps {
   tab: PlayerTab;
@@ -58,6 +62,7 @@ interface PlayerViewsProps {
   gallery: GalleryItem[];
   schedules: TrainingSchedule[];
   teamSelections: TeamSelection[];
+  matchAnalyses: MatchAnalysis[];
   attendance: AttendanceRecord[];
   evaluations: SkillEvaluation[];
   announcements: Announcement[];
@@ -82,6 +87,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
   gallery,
   schedules,
   teamSelections,
+  matchAnalyses,
   attendance,
   evaluations,
   announcements,
@@ -98,6 +104,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
   const [bioClass, setBioClass] = useState(player.className);
   const [bioJersey, setBioJersey] = useState(String(player.jerseyNumber));
   const [savingBio, setSavingBio] = useState(false);
+  const [selectedAnalysisId, setSelectedAnalysisId] = useState<string | null>(null);
 
   const playerEvals = useMemo(
     () => evaluations.filter((e) => e.playerId === player.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
@@ -414,6 +421,16 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {matchAnalyses.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onChangeTab('tactics')}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors"
+                >
+                  <Film className="w-3.5 h-3.5" />
+                  <span>Video Taktik ({matchAnalyses.length})</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onChangeTab('gallery')}
@@ -940,6 +957,85 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
           ))}
         </div>
         </div>
+      </div>
+    );
+  }
+
+  if (tab === 'tactics') {
+    const selectedAnalysis =
+      (selectedAnalysisId && matchAnalyses.find((a) => a.id === selectedAnalysisId)) ||
+      matchAnalyses[0] ||
+      null;
+
+    return (
+      <div className="space-y-5">
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-bold text-xl text-slate-900">
+              Video &amp; Evaluasi Taktik Pertandingan
+            </h2>
+            <p className="text-sm text-slate-500 mt-0.5">
+              Putar ulang rekaman pertandingan yang dibagikan pelatih beserta poin strategi dan koreksi momen kunci.
+            </p>
+          </div>
+          <span className="text-xs font-mono font-semibold text-slate-600 tabular-nums shrink-0">
+            {matchAnalyses.length} Video Tersedia
+          </span>
+        </div>
+
+        {matchAnalyses.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center">
+            <Film className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+            <h3 className="font-display font-bold text-base text-slate-900">
+              Belum Ada Video Analisis yang Dibagikan
+            </h3>
+            <p className="text-sm text-slate-500 mt-1.5 max-w-md mx-auto">
+              Pelatih dapat merekam pertandingan dan membagikan video analisis beserta catatan taktik agar kamu bisa mempelajarinya di sini.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-4 space-y-2.5">
+              {matchAnalyses.map((item) => {
+                const isSelected = selectedAnalysis?.id === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSelectedAnalysisId(item.id)}
+                    className={`w-full text-left p-4 rounded-2xl border transition-colors ${
+                      isSelected
+                        ? 'bg-slate-900 border-slate-900 text-white'
+                        : 'bg-white border-slate-200 text-slate-900 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className={`text-[11px] font-mono tabular-nums ${isSelected ? 'text-slate-300' : 'text-slate-500'}`}>
+                      {item.matchDate || '-'} · {scheduleTargetLabel(item.targetGroup)}
+                    </div>
+                    <div className="font-display font-bold text-sm mt-1 line-clamp-2">{item.matchTitle}</div>
+                    <div className={`text-xs mt-1 inline-flex items-center gap-1.5 ${isSelected ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                      <Play className="w-3.5 h-3.5" />
+                      <span>
+                        {item.opponentName ? `vs ${item.opponentName} · ` : ''}
+                        {item.keyMoments.length} momen
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="lg:col-span-8">
+              {selectedAnalysis && (
+                <MatchAnalysisPlayerDetail
+                  analysis={selectedAnalysis}
+                  canManage={false}
+                  onFeedback={onFeedback}
+                />
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

@@ -468,11 +468,64 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.targetRole in ['all', 'player', 'coach', 'admin']
         && (!('targetPlayerId' in data) || data.targetPlayerId == null || (data.targetPlayerId is string && data.targetPlayerId.size() <= 128))
-        && data.type in ['jadwal', 'absensi', 'fut_update', 'pengumuman', 'raport', 'seleksi']
+        && data.type in ['jadwal', 'absensi', 'fut_update', 'pengumuman', 'raport', 'seleksi', 'analisis']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
         && isStringList(data.readBy, 200)
         && data.createdAt is timestamp;
+    }
+
+    function isValidMatchAnalysisMoment(item) {
+      return item is map
+        && item.keys().hasAll(['timestamp', 'seconds', 'category', 'title', 'detail'])
+        && item.keys().hasOnly(['timestamp', 'seconds', 'category', 'title', 'detail'])
+        && item.timestamp is string && item.timestamp.size() >= 1 && item.timestamp.size() <= 16
+        && item.seconds is number && item.seconds >= 0 && item.seconds <= 36000
+        && item.category in ['kelemahan_lawan', 'kesalahan_tim', 'peluang', 'transisi']
+        && item.title is string && item.title.size() >= 1 && item.title.size() <= 160
+        && item.detail is string && item.detail.size() <= 600;
+    }
+
+    function isValidMatchAnalysis(data) {
+      return data.keys().hasAll([
+          'id', 'matchTitle', 'opponentName', 'matchDate', 'momentMode', 'targetGroup',
+          'customGuidance', 'videoId', 'videoMimeType', 'videoSizeBytes', 'durationSeconds',
+          'sourceType', 'summary', 'opponentPatterns', 'opponentWeaknesses', 'teamMistakes',
+          'tacticalStrategy', 'customInsights', 'keyMoments', 'coachNotes', 'sharedWithPlayers',
+          'createdBy', 'createdByRole', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'matchTitle', 'opponentName', 'matchDate', 'momentMode', 'targetGroup',
+          'customGuidance', 'videoId', 'videoMimeType', 'videoSizeBytes', 'durationSeconds',
+          'sourceType', 'summary', 'opponentPatterns', 'opponentWeaknesses', 'teamMistakes',
+          'tacticalStrategy', 'customInsights', 'keyMoments', 'coachNotes', 'sharedWithPlayers',
+          'createdBy', 'createdByRole', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.matchTitle is string && data.matchTitle.size() >= 1 && data.matchTitle.size() <= 160
+        && data.opponentName is string && data.opponentName.size() <= 120
+        && data.matchDate is string && data.matchDate.size() <= 30
+        && data.momentMode in ['live_jeda', 'pasca_pertandingan']
+        && data.targetGroup in ['all', 'putra', 'putri', 'gk', 'seleksi']
+        && data.customGuidance is string && data.customGuidance.size() <= 1000
+        && isValidId(data.videoId)
+        && data.videoMimeType is string && data.videoMimeType.size() >= 1 && data.videoMimeType.size() <= 80
+        && data.videoSizeBytes is number && data.videoSizeBytes >= 0 && data.videoSizeBytes <= 200000000
+        && data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 36000
+        && data.sourceType in ['live_camera', 'upload']
+        && data.summary is string && data.summary.size() <= 3000
+        && isStringList(data.opponentPatterns, 20)
+        && isStringList(data.opponentWeaknesses, 20)
+        && isStringList(data.teamMistakes, 20)
+        && isStringList(data.tacticalStrategy, 20)
+        && data.customInsights is string && data.customInsights.size() <= 3000
+        && data.keyMoments is list && data.keyMoments.size() <= 20 && (data.keyMoments.size() == 0 || isValidMatchAnalysisMoment(data.keyMoments[0]))
+        && data.coachNotes is string && data.coachNotes.size() <= 2000
+        && data.sharedWithPlayers is bool
+        && data.createdBy is string && data.createdBy.size() <= 100
+        && data.createdByRole in ['coach', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // ---------- COLLECTION RULES ----------
@@ -776,6 +829,30 @@ service cloud.firestore {
           || (isCoach() && myCoachSpecialty() == 'gk' && existing().targetGroup == 'gk')
         )
         && isValidId(selectionId);
+    }
+
+    match /matchAnalyses/{analysisId} {
+      allow get: if isValidId(analysisId) && (
+        isAdmin()
+        || isCoach()
+        || (isPlayer() && existing().sharedWithPlayers == true)
+      );
+      allow list: if isAdmin()
+        || isCoach()
+        || (isPlayer() && resource.data.sharedWithPlayers == true);
+      allow create: if (isAdmin() || isCoach())
+        && isValidId(analysisId)
+        && isValidMatchAnalysis(incoming())
+        && incoming().id == analysisId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if (isAdmin() || isCoach())
+        && isValidId(analysisId)
+        && isValidMatchAnalysis(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if (isAdmin() || isCoach()) && isValidId(analysisId);
     }
 
     match /attendance/{attId} {

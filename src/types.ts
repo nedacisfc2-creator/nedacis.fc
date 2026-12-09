@@ -226,7 +226,7 @@ export interface AppNotification {
   id: string;
   targetRole: 'all' | 'player' | 'coach' | 'admin';
   targetPlayerId: string | null;
-  type: 'jadwal' | 'absensi' | 'fut_update' | 'pengumuman' | 'raport' | 'seleksi';
+  type: 'jadwal' | 'absensi' | 'fut_update' | 'pengumuman' | 'raport' | 'seleksi' | 'analisis';
   title: string;
   message: string;
   readBy: string[];
@@ -259,6 +259,45 @@ export interface TeamSelection {
   updatedAt: string;
 }
 
+export type MatchAnalysisMomentMode = 'live_jeda' | 'pasca_pertandingan';
+export type MatchAnalysisMomentCategory = 'kelemahan_lawan' | 'kesalahan_tim' | 'peluang' | 'transisi';
+
+export interface MatchAnalysisMoment {
+  timestamp: string;
+  seconds: number;
+  category: MatchAnalysisMomentCategory;
+  title: string;
+  detail: string;
+}
+
+export interface MatchAnalysis {
+  id: string;
+  matchTitle: string;
+  opponentName: string;
+  matchDate: string;
+  momentMode: MatchAnalysisMomentMode;
+  targetGroup: ScheduleTargetGroup;
+  customGuidance: string;
+  videoId: string;
+  videoMimeType: string;
+  videoSizeBytes: number;
+  durationSeconds: number;
+  sourceType: 'live_camera' | 'upload';
+  summary: string;
+  opponentPatterns: string[];
+  opponentWeaknesses: string[];
+  teamMistakes: string[];
+  tacticalStrategy: string[];
+  customInsights: string;
+  keyMoments: MatchAnalysisMoment[];
+  coachNotes: string;
+  sharedWithPlayers: boolean;
+  createdBy: string;
+  createdByRole: 'coach' | 'admin';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface SessionUser {
   userKey: string;
   role: UserRole;
@@ -277,6 +316,7 @@ export interface BootstrapData {
   schedules: TrainingSchedule[];
   programs: TrainingProgram[];
   teamSelections: TeamSelection[];
+  matchAnalyses: MatchAnalysis[];
   attendance: AttendanceRecord[];
   evaluations: SkillEvaluation[];
   announcements: Announcement[];

@@ -53,6 +53,7 @@ import type {
   GalleryCategory,
   GalleryItem,
   GradePredicate,
+  MatchAnalysis,
   Player,
   PlayerGender,
   ScheduleTargetGroup,
@@ -74,6 +75,7 @@ import { QrCameraScanner, QrDisplay } from './QrComponents';
 import { IdCardGenerator } from './IdCardGenerator';
 import { TrainingProgramStudio } from './TrainingProgramStudio';
 import { TeamSelectionView } from './TeamSelectionView';
+import { MatchAnalysisView } from './MatchAnalysisView';
 import { CoachBiodataView, GalleryView } from './ShowcaseViews';
 import {
   type LiveStoreState,
@@ -150,6 +152,7 @@ export type StaffTab =
   | 'overview'
   | 'programs'
   | 'selection'
+  | 'analysis'
   | 'fut'
   | 'attendance'
   | 'schedule'
@@ -171,6 +174,7 @@ interface CoachAdminViewsProps {
   schedules: TrainingSchedule[];
   programs: TrainingProgram[];
   teamSelections: TeamSelection[];
+  matchAnalyses: MatchAnalysis[];
   attendance: AttendanceRecord[];
   evaluations: SkillEvaluation[];
   announcements: Announcement[];
@@ -217,6 +221,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   schedules,
   programs,
   teamSelections,
+  matchAnalyses,
   attendance,
   evaluations,
   announcements,
@@ -1635,6 +1640,20 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         attendance={attendance}
         teamSelections={teamSelections}
         currentSemester={currentSemester}
+        clubSettings={clubSettings}
+        actorName={actorName}
+        onFeedback={onFeedback}
+      />
+    );
+  }
+
+  // ==================== TAB: ANALISIS VIDEO PERTANDINGAN (AI) ====================
+  if (tab === 'analysis') {
+    return (
+      <MatchAnalysisView
+        analyses={matchAnalyses}
+        role={role}
+        coachSpecialty={coachSpecialty}
         clubSettings={clubSettings}
         actorName={actorName}
         onFeedback={onFeedback}

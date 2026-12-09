@@ -241,3 +241,261 @@ Hasilkan program latihan lengkap dengan 5 fase berurutan: Pemanasan, Inti Teknik
     drills: Array.isArray(parsed.drills) ? parsed.drills : [],
   };
 }
+
+export interface AnalyzeMatchVideoInput {
+  videoFilePath: string;
+  mimeType: string;
+  matchTitle: string;
+  opponentName: string;
+  matchDate: string;
+  momentMode: 'live_jeda' | 'pasca_pertandingan';
+  targetGroup: 'all' | 'putra' | 'putri' | 'gk' | 'seleksi';
+  customGuidance: string;
+  teamName: string;
+}
+
+export interface MatchAnalysisAiResult {
+  summary: string;
+  opponentPatterns: string[];
+  opponentWeaknesses: string[];
+  teamMistakes: string[];
+  tacticalStrategy: string[];
+  customInsights: string;
+  keyMoments: Array<{
+    timestamp: string;
+    seconds: number;
+    category: 'kelemahan_lawan' | 'kesalahan_tim' | 'peluang' | 'transisi';
+    title: string;
+    detail: string;
+  }>;
+}
+
+function normalizeSecondsToTimestamp(sec: number): string {
+  const safe = Math.max(0, Math.round(sec));
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+export async function analyzeMatchVideoWithAi(
+  input: AnalyzeMatchVideoInput
+): Promise<MatchAnalysisAiResult> {
+  const fsPromises = await import('node:fs/promises');
+  const ai = getAiClient();
+  const cleanMime = input.mimeType.split(';')[0].trim().toLowerCase() || 'video/mp4';
+  const stat = await fsPromises.stat(input.videoFilePath);
+
+  const INLINE_LIMIT_BYTES = 15 * 1024 * 1024;
+  let uploadedFileName: string | null = null;
+  let videoPart:
+    | { inlineData: { data: string; mimeType: string } }
+    | { fileData: { fileUri: string; mimeType: string } };
+
+  try {
+    if (stat.size <= INLINE_LIMIT_BYTES) {
+      const buffer = await fsPromises.readFile(input.videoFilePath);
+      videoPart = {
+        inlineData: {
+          data: buffer.toString('base64'),
+          mimeType: cleanMime,
+        },
+      };
+    } else {
+      const uploaded = await ai.files.upload({
+        file: input.videoFilePath,
+        config: {
+          mimeType: cleanMime,
+          displayName: input.matchTitle.slice(0, 80) || 'Match Video',
+        },
+      });
+      if (!uploaded.name) {
+        throw new Error('Gagal mengunggah video ke layanan AI.');
+      }
+      uploadedFileName = uploaded.name;
+
+      let fileInfo = uploaded;
+      const startedAt = Date.now();
+      while (fileInfo.state === 'PROCESSING') {
+        if (Date.now() - startedAt > 90_000) {
+          throw new Error('Pemrosesan video oleh AI melebihi batas waktu. Coba potong klip lebih singkat.');
+        }
+        await new Promise((r) => setTimeout(r, 2000));
+        fileInfo = await ai.files.get({ name: uploaded.name });
+      }
+      if (fileInfo.state === 'FAILED' || !fileInfo.uri) {
+        throw new Error('Video tidak dapat diproses oleh layanan AI. Pastikan format MP4 atau WebM valid.');
+      }
+      videoPart = {
+        fileData: {
+          fileUri: fileInfo.uri,
+          mimeType: fileInfo.mimeType || cleanMime,
+        },
+      };
+    }
+
+    const modeContext =
+      input.momentMode === 'live_jeda'
+        ? 'MODE JEDA / SAAT PERTANDINGAN: Berikan analisis taktis yang ringkas, tajam, dan langsung bisa diterapkan pelatih sebagai instruksi instan pada babak ke-2 / timeout saat pertandingan berlangsung.'
+        : 'MODE PASCA PERTANDINGAN: Berikan analisis menyeluruh untuk evaluasi tim dan penyusunan strategi latihan serta gameplan menghadapi pertandingan berikutnya.';
+
+    const targetLabel =
+      input.targetGroup === 'putra'
+        ? 'Tim Putra'
+        : input.targetGroup === 'putri'
+          ? 'Tim Putri'
+          : input.targetGroup === 'gk'
+            ? 'Khusus Penjaga Gawang (GK)'
+            : input.targetGroup === 'seleksi'
+              ? 'Tim Seleksi Turnamen'
+              : 'Skuad Utama';
+
+    const systemInstruction =
+      'Anda adalah Analis Taktik & Pelatih Kepala Futsal Berlisensi AFC Pro untuk tim pelajar SMP ("' +
+      input.teamName +
+      '"). ' +
+      'Amati video pertandingan ini dengan sangat cermat frame-demi-frame: perhatikan pergerakan tanpa bola, jarak antarlini, pola build-up lawan, cara pressing lawan, kesalahan teknis & posisi tim sendiri, transisi attack-to-defense, eksekusi bola mati (kick-in/corner/free-kick), serta posisi penjaga gawang. ' +
+      'Tuliskan seluruh analisis dalam Bahasa Indonesia yang jelas, objektif, konkret, dan langsung dapat dipahami pelatih maupun pemain SMP. Jangan mengarang momen yang tidak terlihat di video.';
+
+    const userPrompt = `
+Lakukan analisis taktis mendalam terhadap video pertandingan futsal berikut:
+- Judul Sesi / Laga: ${input.matchTitle}
+- Lawan: ${input.opponentName || 'Tidak disebutkan'}
+- Tanggal: ${input.matchDate || '-'}
+- Kelompok Tim: ${targetLabel}
+- Konteks Analisis: ${modeContext}
+- Keterangan / Fokus Khusus (Guiding dari Pelatih): ${
+      input.customGuidance.trim() || 'Analisis menyeluruh pola permainan lawan, kelemahan lawan, kesalahan tim sendiri, dan rekomendasi strategi.'
+    }
+
+Berikan output JSON terstruktur yang mencakup:
+1. Ringkasan taktis pertandingan secara objektif berdasarkan video.
+2. Pola permainan lawan yang paling menonjol (formasi, arah serangan, pressing, pemain kunci, set-piece).
+3. Kelemahan lawan yang terlihat dan paling efektif untuk dieksploitasi.
+4. Kesalahan yang paling sering dilakukan tim sendiri dalam video beserta dampaknya.
+5. Strategi konkret untuk pelatih (${input.momentMode === 'live_jeda' ? 'instruksi cepat di lapangan & penyesuaian taktik babak berikutnya' : 'rencana perbaikan latihan dan persiapan menghadapi pertandingan selanjutnya'}).
+6. Analisis khusus menjawab arahan/guiding custom dari pelatih.
+7. Daftar momen penting pada video (timestamp format MM:SS dan angka detik akurat) agar pelatih bisa memutar ulang bagian tersebut kepada pemain.
+`.trim();
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: [
+        {
+          role: 'user',
+          parts: [videoPart, { text: userPrompt }],
+        },
+      ],
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: {
+              type: Type.STRING,
+              description: 'Ringkasan taktis situasi dan jalannya permainan yang tampak pada video.',
+            },
+            opponentPatterns: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '3 sampai 6 poin pola permainan tim lawan yang terlihat jelas di video.',
+            },
+            opponentWeaknesses: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '3 sampai 6 celah atau kelemahan tim lawan yang dapat dieksploitasi.',
+            },
+            teamMistakes: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '3 sampai 6 kesalahan teknis/taktis yang paling sering dilakukan tim sendiri di video.',
+            },
+            tacticalStrategy: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '4 sampai 6 instruksi taktis konkret bagi pelatih untuk pertandingan ini maupun laga berikutnya.',
+            },
+            customInsights: {
+              type: Type.STRING,
+              description: 'Jawaban dan temuan detail sesuai keterangan guiding custom dari pelatih.',
+            },
+            keyMoments: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  timestamp: { type: Type.STRING, description: 'Waktu pada video dalam format MM:SS' },
+                  seconds: { type: Type.NUMBER, description: 'Posisi detik pada video (>= 0)' },
+                  category: {
+                    type: Type.STRING,
+                    description: 'Salah satu dari: kelemahan_lawan, kesalahan_tim, peluang, transisi',
+                  },
+                  title: { type: Type.STRING, description: 'Judul singkat momen kunci' },
+                  detail: { type: Type.STRING, description: 'Penjelasan taktis apa yang terjadi dan koreksinya' },
+                },
+                required: ['timestamp', 'seconds', 'category', 'title', 'detail'],
+              },
+              description: '3 sampai 8 momen penting di video lengkap dengan timestamp.',
+            },
+          },
+          required: [
+            'summary',
+            'opponentPatterns',
+            'opponentWeaknesses',
+            'teamMistakes',
+            'tacticalStrategy',
+            'customInsights',
+            'keyMoments',
+          ],
+        },
+      },
+    });
+
+    const text = (response.text ?? '').trim();
+    if (!text) {
+      throw new Error('Model AI tidak mengembalikan hasil analisis pertandingan.');
+    }
+
+    const parsed = JSON.parse(text) as Partial<MatchAnalysisAiResult>;
+    const validCategories = new Set(['kelemahan_lawan', 'kesalahan_tim', 'peluang', 'transisi']);
+
+    const cleanStringList = (arr: unknown): string[] =>
+      Array.isArray(arr)
+        ? arr.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 12)
+        : [];
+
+    const keyMoments = Array.isArray(parsed.keyMoments)
+      ? parsed.keyMoments
+          .map((m) => {
+            const sec = Math.max(0, Number(m?.seconds) || 0);
+            const cat = validCategories.has(String(m?.category))
+              ? (String(m?.category) as 'kelemahan_lawan' | 'kesalahan_tim' | 'peluang' | 'transisi')
+              : 'peluang';
+            return {
+              timestamp: String(m?.timestamp || normalizeSecondsToTimestamp(sec)).slice(0, 16),
+              seconds: sec,
+              category: cat,
+              title: String(m?.title || 'Momen Taktis').slice(0, 160),
+              detail: String(m?.detail || '').slice(0, 600),
+            };
+          })
+          .filter((m) => m.title)
+          .slice(0, 15)
+      : [];
+
+    return {
+      summary: String(parsed.summary || '').slice(0, 3000),
+      opponentPatterns: cleanStringList(parsed.opponentPatterns),
+      opponentWeaknesses: cleanStringList(parsed.opponentWeaknesses),
+      teamMistakes: cleanStringList(parsed.teamMistakes),
+      tacticalStrategy: cleanStringList(parsed.tacticalStrategy),
+      customInsights: String(parsed.customInsights || '').slice(0, 3000),
+      keyMoments,
+    };
+  } finally {
+    if (uploadedFileName) {
+      await ai.files.delete({ name: uploadedFileName }).catch(() => {});
+    }
+  }
+}
+

@@ -318,7 +318,7 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "targetRole": { "type": "string", "enum": ["all", "player", "coach", "admin"] },
         "targetPlayerId": { "type": "string", "maxLength": 128 },
-        "type": { "type": "string", "enum": ["jadwal", "absensi", "fut_update", "pengumuman", "raport", "seleksi"] },
+        "type": { "type": "string", "enum": ["jadwal", "absensi", "fut_update", "pengumuman", "raport", "seleksi", "analisis"] },
         "title": { "type": "string", "maxLength": 160 },
         "message": { "type": "string", "maxLength": 600 },
         "readBy": { "type": "array" },
@@ -346,6 +346,45 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "eventType", "eventDate", "location", "targetGroup", "status", "notes", "entries", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MatchAnalysis": {
+      "title": "MatchAnalysis",
+      "description": "AI tactical match analysis paired with stored live/recorded video and key moment timestamps.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchTitle": { "type": "string", "maxLength": 160 },
+        "opponentName": { "type": "string", "maxLength": 120 },
+        "matchDate": { "type": "string", "maxLength": 30 },
+        "momentMode": { "type": "string", "enum": ["live_jeda", "pasca_pertandingan"] },
+        "targetGroup": { "type": "string", "enum": ["all", "putra", "putri", "gk", "seleksi"] },
+        "customGuidance": { "type": "string", "maxLength": 1000 },
+        "videoId": { "type": "string", "maxLength": 128 },
+        "videoMimeType": { "type": "string", "maxLength": 80 },
+        "videoSizeBytes": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "sourceType": { "type": "string", "enum": ["live_camera", "upload"] },
+        "summary": { "type": "string", "maxLength": 3000 },
+        "opponentPatterns": { "type": "array" },
+        "opponentWeaknesses": { "type": "array" },
+        "teamMistakes": { "type": "array" },
+        "tacticalStrategy": { "type": "array" },
+        "customInsights": { "type": "string", "maxLength": 3000 },
+        "keyMoments": { "type": "array" },
+        "coachNotes": { "type": "string", "maxLength": 2000 },
+        "sharedWithPlayers": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 100 },
+        "createdByRole": { "type": "string", "enum": ["coach", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "matchTitle", "opponentName", "matchDate", "momentMode", "targetGroup",
+        "customGuidance", "videoId", "videoMimeType", "videoSizeBytes", "durationSeconds",
+        "sourceType", "summary", "opponentPatterns", "opponentWeaknesses", "teamMistakes",
+        "tacticalStrategy", "customInsights", "keyMoments", "coachNotes", "sharedWithPlayers",
+        "createdBy", "createdByRole", "createdAt", "updatedAt"
+      ]
     },
     "AppMeta": {
       "title": "AppMeta",
@@ -414,6 +453,10 @@
     "/teamSelections/{selectionId}": {
       "schema": { "$ref": "#/entities/TeamSelection" },
       "description": "Match and tournament team squad selections."
+    },
+    "/matchAnalyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/MatchAnalysis" },
+      "description": "AI tactical match video analyses shared with coaches and players."
     },
     "/attendance/{attId}": {
       "schema": { "$ref": "#/entities/AttendanceRecord" },

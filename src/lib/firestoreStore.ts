@@ -49,6 +49,10 @@ import type {
   GalleryCategory,
   GalleryItem,
   GradePredicate,
+  MatchAnalysis,
+  MatchAnalysisMoment,
+  MatchAnalysisMomentCategory,
+  MatchAnalysisMomentMode,
   Player,
   PlayerGender,
   ScheduleStatus,
@@ -265,6 +269,72 @@ function normalizeTeamTargetGroup(val: unknown): TeamTargetGroup {
   return 'all';
 }
 
+function sanitizeMatchMoments(raw: unknown): MatchAnalysisMoment[] {
+  if (!Array.isArray(raw)) return [];
+  const validCats = new Set<MatchAnalysisMomentCategory>([
+    'kelemahan_lawan',
+    'kesalahan_tim',
+    'peluang',
+    'transisi',
+  ]);
+  return raw
+    .map((m) => {
+      if (!m || typeof m !== 'object') return null;
+      const obj = m as Record<string, unknown>;
+      const title = String(obj.title || '').trim().slice(0, 160);
+      if (!title) return null;
+      const sec = Math.max(0, Math.min(36000, Number(obj.seconds) || 0));
+      const mins = Math.floor(sec / 60);
+      const rem = Math.round(sec % 60);
+      const fallbackTs = `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+      const catRaw = String(obj.category || '');
+      const category: MatchAnalysisMomentCategory = validCats.has(catRaw as MatchAnalysisMomentCategory)
+        ? (catRaw as MatchAnalysisMomentCategory)
+        : 'peluang';
+      return {
+        timestamp: String(obj.timestamp || fallbackTs).slice(0, 16),
+        seconds: sec,
+        category,
+        title,
+        detail: String(obj.detail || '').trim().slice(0, 600),
+      };
+    })
+    .filter((item): item is MatchAnalysisMoment => Boolean(item))
+    .slice(0, 20);
+}
+
+function docToMatchAnalysis(id: string, d: Record<string, unknown>): MatchAnalysis {
+  const cleanList = (arr: unknown): string[] =>
+    Array.isArray(arr) ? arr.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 20) : [];
+  return {
+    id: String(d.id || id),
+    matchTitle: String(d.matchTitle || ''),
+    opponentName: String(d.opponentName || ''),
+    matchDate: String(d.matchDate || ''),
+    momentMode: (d.momentMode === 'live_jeda' ? 'live_jeda' : 'pasca_pertandingan') as MatchAnalysisMomentMode,
+    targetGroup: normalizeTargetGroup(d.targetGroup),
+    customGuidance: String(d.customGuidance || ''),
+    videoId: String(d.videoId || ''),
+    videoMimeType: String(d.videoMimeType || 'video/mp4'),
+    videoSizeBytes: Math.max(0, Number(d.videoSizeBytes) || 0),
+    durationSeconds: Math.max(0, Number(d.durationSeconds) || 0),
+    sourceType: d.sourceType === 'live_camera' ? 'live_camera' : 'upload',
+    summary: String(d.summary || ''),
+    opponentPatterns: cleanList(d.opponentPatterns),
+    opponentWeaknesses: cleanList(d.opponentWeaknesses),
+    teamMistakes: cleanList(d.teamMistakes),
+    tacticalStrategy: cleanList(d.tacticalStrategy),
+    customInsights: String(d.customInsights || ''),
+    keyMoments: sanitizeMatchMoments(d.keyMoments),
+    coachNotes: String(d.coachNotes || ''),
+    sharedWithPlayers: Boolean(d.sharedWithPlayers),
+    createdBy: String(d.createdBy || 'Pelatih'),
+    createdByRole: d.createdByRole === 'admin' ? 'admin' : 'coach',
+    createdAt: toIsoString(d.createdAt, new Date().toISOString()),
+    updatedAt: toIsoString(d.updatedAt, new Date().toISOString()),
+  };
+}
+
 function docToSchedule(id: string, d: Record<string, unknown>): TrainingSchedule {
   const targetGroup = normalizeTargetGroup(d.targetGroup);
   return {
@@ -439,7 +509,7 @@ function docToNotification(id: string, d: Record<string, unknown>): AppNotificat
       ? d.targetRole
       : 'all') as AppNotification['targetRole'],
     targetPlayerId: d.targetPlayerId ? String(d.targetPlayerId) : null,
-    type: (['jadwal', 'absensi', 'fut_update', 'pengumuman', 'raport', 'seleksi'].includes(String(d.type))
+    type: (['jadwal', 'absensi', 'fut_update', 'pengumuman', 'raport', 'seleksi', 'analisis'].includes(String(d.type))
       ? d.type
       : 'pengumuman') as AppNotification['type'],
     title: String(d.title || ''),
@@ -1659,6 +1729,7 @@ export interface LiveStoreState {
   schedules: TrainingSchedule[];
   programs: TrainingProgram[];
   teamSelections: TeamSelection[];
+  matchAnalyses: MatchAnalysis[];
   attendance: AttendanceRecord[];
   evaluations: SkillEvaluation[];
   announcements: Announcement[];
@@ -1675,6 +1746,7 @@ export function createEmptyStoreState(): LiveStoreState {
     schedules: [],
     programs: [],
     teamSelections: [],
+    matchAnalyses: [],
     attendance: [],
     evaluations: [],
     announcements: [],
@@ -1967,6 +2039,18 @@ export function subscribeAllData(
         (err) => handleListenerError(err, OperationType.LIST, 'teamSelections')
       )
     );
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'matchAnalyses'), limit(80)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => docToMatchAnalysis(d.id, d.data() as Record<string, unknown>))
+            .sort((a, b) => b.matchDate.localeCompare(a.matchDate) || b.createdAt.localeCompare(a.createdAt));
+          onUpdate({ matchAnalyses: list });
+        },
+        (err) => handleListenerError(err, OperationType.LIST, 'matchAnalyses')
+      )
+    );
   } else if (user.role === 'player' && user.playerId) {
     onUpdate({ programs: [] });
     unsubs.push(
@@ -1985,8 +2069,20 @@ export function subscribeAllData(
         (err) => handleListenerError(err, OperationType.LIST, 'teamSelections')
       )
     );
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'matchAnalyses'), where('sharedWithPlayers', '==', true), limit(50)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => docToMatchAnalysis(d.id, d.data() as Record<string, unknown>))
+            .sort((a, b) => b.matchDate.localeCompare(a.matchDate) || b.createdAt.localeCompare(a.createdAt));
+          onUpdate({ matchAnalyses: list });
+        },
+        (err) => handleListenerError(err, OperationType.LIST, 'matchAnalyses')
+      )
+    );
   } else {
-    onUpdate({ programs: [], teamSelections: [] });
+    onUpdate({ programs: [], teamSelections: [], matchAnalyses: [] });
   }
 
   // 7. Attendance
@@ -3375,6 +3471,242 @@ export async function updateTeamSelection(
 
 export async function deleteTeamSelection(id: string): Promise<void> {
   await deleteDoc(doc(db, 'teamSelections', id));
+}
+
+// ---------- MATCH VIDEO STORAGE + AI TACTICAL ANALYSIS ----------
+export async function uploadMatchVideoFile(
+  videoBlob: Blob,
+  mimeType: string
+): Promise<{ videoId: string; mimeType: string; sizeBytes: number }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Silakan masuk terlebih dahulu.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const baseMime = (mimeType || videoBlob.type || 'video/mp4').split(';')[0].trim().toLowerCase();
+
+  const res = await fetch('/api/match-videos/upload', {
+    method: 'POST',
+    headers: {
+      'Content-Type': baseMime || 'video/mp4',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: videoBlob,
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    videoId?: string;
+    mimeType?: string;
+    sizeBytes?: number;
+  };
+  if (!res.ok || !data.videoId) {
+    throw new Error(data.error || 'Gagal mengunggah video pertandingan ke server.');
+  }
+  return {
+    videoId: data.videoId,
+    mimeType: data.mimeType || baseMime,
+    sizeBytes: Number(data.sizeBytes) || videoBlob.size,
+  };
+}
+
+export async function getSignedMatchVideoUrl(
+  videoId: string
+): Promise<{ exists: boolean; streamUrl: string | null; mimeType?: string }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !videoId) {
+    return { exists: false, streamUrl: null };
+  }
+  const idToken = await currentUser.getIdToken();
+  const res = await fetch('/api/match-videos/sign-url', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ videoId }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    exists?: boolean;
+    streamUrl?: string | null;
+    mimeType?: string;
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal memuat tautan video.');
+  }
+  return {
+    exists: Boolean(data.exists),
+    streamUrl: data.streamUrl || null,
+    mimeType: data.mimeType,
+  };
+}
+
+export async function analyzeMatchVideoAi(params: {
+  videoId: string;
+  matchTitle: string;
+  opponentName: string;
+  matchDate: string;
+  momentMode: MatchAnalysisMomentMode;
+  targetGroup: ScheduleTargetGroup;
+  customGuidance: string;
+  teamName: string;
+}): Promise<{
+  summary: string;
+  opponentPatterns: string[];
+  opponentWeaknesses: string[];
+  teamMistakes: string[];
+  tacticalStrategy: string[];
+  customInsights: string;
+  keyMoments: MatchAnalysisMoment[];
+}> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Silakan masuk terlebih dahulu.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const res = await fetch('/api/match-analysis/analyze-ai', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    analysis?: {
+      summary: string;
+      opponentPatterns: string[];
+      opponentWeaknesses: string[];
+      teamMistakes: string[];
+      tacticalStrategy: string[];
+      customInsights: string;
+      keyMoments: MatchAnalysisMoment[];
+    };
+  };
+  if (!res.ok || !data.analysis) {
+    throw new Error(data.error || 'Gagal menganalisis video pertandingan dengan AI.');
+  }
+  return data.analysis;
+}
+
+export async function createMatchAnalysis(input: {
+  matchTitle: string;
+  opponentName: string;
+  matchDate: string;
+  momentMode: MatchAnalysisMomentMode;
+  targetGroup: ScheduleTargetGroup;
+  customGuidance: string;
+  videoId: string;
+  videoMimeType: string;
+  videoSizeBytes: number;
+  durationSeconds: number;
+  sourceType: 'live_camera' | 'upload';
+  summary: string;
+  opponentPatterns: string[];
+  opponentWeaknesses: string[];
+  teamMistakes: string[];
+  tacticalStrategy: string[];
+  customInsights: string;
+  keyMoments: MatchAnalysisMoment[];
+  coachNotes: string;
+  sharedWithPlayers: boolean;
+  createdBy: string;
+  createdByRole: 'coach' | 'admin';
+}): Promise<string> {
+  const id = makeId('anl');
+  const cleanArr = (arr: string[]) => arr.map((s) => s.trim()).filter(Boolean).slice(0, 20);
+  const matchTitle = input.matchTitle.trim().slice(0, 160) || 'Analisis Pertandingan';
+  const opponentName = input.opponentName.trim().slice(0, 120);
+
+  await setDoc(doc(db, 'matchAnalyses', id), {
+    id,
+    matchTitle,
+    opponentName,
+    matchDate: input.matchDate.trim().slice(0, 30),
+    momentMode: input.momentMode === 'live_jeda' ? 'live_jeda' : 'pasca_pertandingan',
+    targetGroup: normalizeTargetGroup(input.targetGroup),
+    customGuidance: input.customGuidance.trim().slice(0, 1000),
+    videoId: input.videoId.trim().slice(0, 128),
+    videoMimeType: input.videoMimeType.trim().slice(0, 80) || 'video/mp4',
+    videoSizeBytes: Math.max(0, Math.min(200000000, Math.round(input.videoSizeBytes) || 0)),
+    durationSeconds: Math.max(0, Math.min(36000, Math.round(input.durationSeconds) || 0)),
+    sourceType: input.sourceType === 'live_camera' ? 'live_camera' : 'upload',
+    summary: input.summary.trim().slice(0, 3000),
+    opponentPatterns: cleanArr(input.opponentPatterns),
+    opponentWeaknesses: cleanArr(input.opponentWeaknesses),
+    teamMistakes: cleanArr(input.teamMistakes),
+    tacticalStrategy: cleanArr(input.tacticalStrategy),
+    customInsights: input.customInsights.trim().slice(0, 3000),
+    keyMoments: sanitizeMatchMoments(input.keyMoments),
+    coachNotes: input.coachNotes.trim().slice(0, 2000),
+    sharedWithPlayers: Boolean(input.sharedWithPlayers),
+    createdBy: input.createdBy.trim().slice(0, 100) || 'Pelatih',
+    createdByRole: input.createdByRole === 'admin' ? 'admin' : 'coach',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (input.sharedWithPlayers) {
+    await pushNotification({
+      targetRole: 'player',
+      targetPlayerId: null,
+      type: 'analisis',
+      title: `Video Analisis Laga: ${matchTitle}`,
+      message: `${input.createdBy} membagikan rekaman video & evaluasi taktik${
+        opponentName ? ` vs ${opponentName}` : ''
+      }. Putar videonya di menu Video Taktik!`,
+    }).catch(() => {});
+  }
+
+  return id;
+}
+
+export async function updateMatchAnalysis(
+  analysis: MatchAnalysis,
+  patch: Partial<Pick<MatchAnalysis, 'matchTitle' | 'opponentName' | 'coachNotes' | 'sharedWithPlayers' | 'tacticalStrategy'>>
+): Promise<void> {
+  const nextTitle = (patch.matchTitle ?? analysis.matchTitle).trim().slice(0, 160) || analysis.matchTitle;
+  const nextShared =
+    typeof patch.sharedWithPlayers === 'boolean' ? patch.sharedWithPlayers : analysis.sharedWithPlayers;
+
+  await updateDoc(doc(db, 'matchAnalyses', analysis.id), {
+    matchTitle: nextTitle,
+    opponentName: (patch.opponentName ?? analysis.opponentName).trim().slice(0, 120),
+    coachNotes: (patch.coachNotes ?? analysis.coachNotes).trim().slice(0, 2000),
+    sharedWithPlayers: nextShared,
+    ...(Array.isArray(patch.tacticalStrategy)
+      ? { tacticalStrategy: patch.tacticalStrategy.map((s) => s.trim()).filter(Boolean).slice(0, 20) }
+      : {}),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (!analysis.sharedWithPlayers && nextShared) {
+    await pushNotification({
+      targetRole: 'player',
+      targetPlayerId: null,
+      type: 'analisis',
+      title: `Video Analisis Laga: ${nextTitle}`,
+      message: `Video & arahan taktis${
+        analysis.opponentName ? ` vs ${analysis.opponentName}` : ''
+      } kini dapat diputar di menu Video Taktik.`,
+    }).catch(() => {});
+  }
+}
+
+export async function deleteMatchAnalysis(analysis: MatchAnalysis): Promise<void> {
+  await deleteDoc(doc(db, 'matchAnalyses', analysis.id));
+  const currentUser = auth.currentUser;
+  if (currentUser && analysis.videoId) {
+    const idToken = await currentUser.getIdToken().catch(() => '');
+    if (idToken) {
+      await fetch(`/api/match-videos/${encodeURIComponent(analysis.videoId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${idToken}` },
+      }).catch(() => {});
+    }
+  }
 }
 
 // ---------- SCHEDULES & SESSION QR ----------
