@@ -47,6 +47,7 @@ import type {
   CoachActivityPhoto,
   CoachSpecialty,
   EvaluationContext,
+  FutAttributeConfigItem,
   FutStats,
   FutsalPosition,
   GalleryCategory,
@@ -57,6 +58,7 @@ import type {
   ScheduleTargetGroup,
   SemesterReport,
   SkillEvaluation,
+  TeamSelection,
   TrainingProgram,
   TrainingSchedule,
   UserRole,
@@ -71,6 +73,7 @@ import {
 import { QrCameraScanner, QrDisplay } from './QrComponents';
 import { IdCardGenerator } from './IdCardGenerator';
 import { TrainingProgramStudio } from './TrainingProgramStudio';
+import { TeamSelectionView } from './TeamSelectionView';
 import { CoachBiodataView, GalleryView } from './ShowcaseViews';
 import {
   type LiveStoreState,
@@ -122,7 +125,14 @@ import {
   scheduleTargetLabel,
   sortCoaches,
 } from '../lib/coachOrder';
-import { calculateFutOvr, getFutAttributesForPosition } from '../lib/futAttributes';
+import {
+  calculateFutOvr,
+  DEFAULT_GK_CONFIG,
+  DEFAULT_OUTFIELD_CONFIG,
+  getFutAttributesByGroup,
+  getFutAttributesForPosition,
+  normalizeFutAttributeConfigs,
+} from '../lib/futAttributes';
 import { buildReportDescriptionTemplate, isAutoReportDescription } from '../lib/reportTemplates';
 import {
   downloadCollectiveReportExcel,
@@ -138,6 +148,7 @@ import {
 export type StaffTab =
   | 'overview'
   | 'programs'
+  | 'selection'
   | 'fut'
   | 'attendance'
   | 'schedule'
@@ -158,6 +169,7 @@ interface CoachAdminViewsProps {
   gallery: GalleryItem[];
   schedules: TrainingSchedule[];
   programs: TrainingProgram[];
+  teamSelections: TeamSelection[];
   attendance: AttendanceRecord[];
   evaluations: SkillEvaluation[];
   announcements: Announcement[];
@@ -203,6 +215,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   gallery,
   schedules,
   programs,
+  teamSelections,
   attendance,
   evaluations,
   announcements,
@@ -343,6 +356,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const [pPos, setPPos] = useState<FutsalPosition>('FLK');
   const [pJersey, setPJersey] = useState(10);
   const [pAvatar, setPAvatar] = useState('');
+  const [pStats, setPStats] = useState<FutStats>({ pac: 72, sho: 70, pas: 72, dri: 72, def: 68, phy: 72 });
+  const [pGoals, setPGoals] = useState(0);
+  const [pAssists, setPAssists] = useState(0);
+  const [pMatchesPlayed, setPMatchesPlayed] = useState(0);
+  const [pCleanSheets, setPCleanSheets] = useState(0);
   const [importPreview, setImportPreview] = useState<ParsedImportRow[] | null>(null);
   const [importMode, setImportMode] = useState<PlayerImportMode>('add_only');
   const [confirmReplaceAll, setConfirmReplaceAll] = useState(false);
@@ -408,6 +426,15 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   const [savingPembina, setSavingPembina] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [showFutAttrEditor, setShowFutAttrEditor] = useState(false);
+  const [futAttrGroupTab, setFutAttrGroupTab] = useState<'outfield' | 'gk'>('outfield');
+  const [futOutfieldDraft, setFutOutfieldDraft] = useState<FutAttributeConfigItem[]>(() =>
+    normalizeFutAttributeConfigs(clubSettings.futOutfieldAttributes, DEFAULT_OUTFIELD_CONFIG)
+  );
+  const [futGkDraft, setFutGkDraft] = useState<FutAttributeConfigItem[]>(() =>
+    normalizeFutAttributeConfigs(clubSettings.futGkAttributes, DEFAULT_GK_CONFIG)
+  );
+  const [savingFutAttrs, setSavingFutAttrs] = useState(false);
 
   // Admin Passcode security card state
   const [adminCodeMode, setAdminCodeMode] = useState<AdminPasscodeMode>('firestore_configured');
@@ -419,6 +446,12 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   React.useEffect(() => {
     setSettingsForm(clubSettings);
     setAdvisorHistoryText((clubSettings.advisorHistory || []).join('\n'));
+    setFutOutfieldDraft(
+      normalizeFutAttributeConfigs(clubSettings.futOutfieldAttributes, DEFAULT_OUTFIELD_CONFIG)
+    );
+    setFutGkDraft(
+      normalizeFutAttributeConfigs(clubSettings.futGkAttributes, DEFAULT_GK_CONFIG)
+    );
   }, [clubSettings]);
 
   React.useEffect(() => {
@@ -835,8 +868,13 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           position: pPos,
           jerseyNumber: pJersey,
           avatarUrl: pAvatar.trim(),
+          stats: pStats,
+          goals: pGoals,
+          assists: pAssists,
+          matchesPlayed: pMatchesPlayed,
+          cleanSheets: pCleanSheets,
         });
-        onFeedback('Data dan foto pemain diperbarui.');
+        onFeedback('Data, foto, dan atribut skill FUT pemain diperbarui.');
       } else {
         await createPlayer({
           nisn: pNisn,
@@ -846,8 +884,13 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           position: pPos,
           jerseyNumber: pJersey,
           avatarUrl: pAvatar.trim(),
+          stats: pStats,
+          goals: pGoals,
+          assists: pAssists,
+          matchesPlayed: pMatchesPlayed,
+          cleanSheets: pCleanSheets,
         });
-        onFeedback('Pemain baru berhasil ditambahkan.');
+        onFeedback('Pemain baru beserta atribut skill FUT berhasil ditambahkan.');
       }
       setShowAddPlayer(false);
       setEditingPlayer(null);
@@ -855,6 +898,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
       setPName('');
       setPGender('Putra');
       setPAvatar('');
+      setPStats({ pac: 72, sho: 70, pas: 72, dri: 72, def: 68, phy: 72 });
+      setPGoals(0);
+      setPAssists(0);
+      setPMatchesPlayed(0);
+      setPCleanSheets(0);
     } catch (err) {
       onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan data pemain.', true);
     }
@@ -995,7 +1043,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const parsed = await parsePlayersSpreadsheet(file);
+      const parsed = await parsePlayersSpreadsheet(file, clubSettings);
       if (parsed.length === 0) {
         onFeedback('File tidak berisi baris data valid (pastikan ada kolom NISN dan Nama).', true);
       } else {
@@ -1293,6 +1341,213 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
     }
   };
 
+  const handleSaveFutAttributes = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingFutAttrs(true);
+    try {
+      const normalizedOutfield = normalizeFutAttributeConfigs(
+        futOutfieldDraft,
+        DEFAULT_OUTFIELD_CONFIG
+      );
+      const normalizedGk = normalizeFutAttributeConfigs(futGkDraft, DEFAULT_GK_CONFIG);
+      await updateClubSettings({
+        ...clubSettings,
+        futOutfieldAttributes: normalizedOutfield,
+        futGkAttributes: normalizedGk,
+      });
+      setFutOutfieldDraft(normalizedOutfield);
+      setFutGkDraft(normalizedGk);
+      onFeedback('Label 6 atribut Kartu FUT berhasil disimpan & disinkronkan ke seluruh kartu pemain.');
+    } catch (err) {
+      onFeedback(err instanceof Error ? err.message : 'Gagal menyimpan label atribut FUT.', true);
+    } finally {
+      setSavingFutAttrs(false);
+    }
+  };
+
+  const renderFutAttributeEditorCard = (collapsible: boolean) => {
+    const activeDraft = futAttrGroupTab === 'gk' ? futGkDraft : futOutfieldDraft;
+    const defaultList = futAttrGroupTab === 'gk' ? DEFAULT_GK_CONFIG : DEFAULT_OUTFIELD_CONFIG;
+
+    const updateSlot = (
+      index: number,
+      field: 'code' | 'name' | 'shortDesc',
+      value: string
+    ) => {
+      const updater = (prev: FutAttributeConfigItem[]) =>
+        prev.map((item, idx) =>
+          idx === index
+            ? {
+                ...item,
+                [field]:
+                  field === 'code'
+                    ? value.toUpperCase().slice(0, 8)
+                    : field === 'name'
+                      ? value.slice(0, 40)
+                      : value.slice(0, 100),
+              }
+            : item
+        );
+      if (futAttrGroupTab === 'gk') {
+        setFutGkDraft(updater);
+      } else {
+        setFutOutfieldDraft(updater);
+      }
+    };
+
+    const resetCurrentGroup = () => {
+      if (futAttrGroupTab === 'gk') {
+        setFutGkDraft(DEFAULT_GK_CONFIG.map((item) => ({ ...item })));
+        onFeedback('Draft atribut GK dikembalikan ke default. Klik Simpan Atribut FUT untuk menerapkan.');
+      } else {
+        setFutOutfieldDraft(DEFAULT_OUTFIELD_CONFIG.map((item) => ({ ...item })));
+        onFeedback('Draft atribut Outfield dikembalikan ke default. Klik Simpan Atribut FUT untuk menerapkan.');
+      }
+    };
+
+    return (
+      <form
+        id="admin-fut-label-editor"
+        onSubmit={handleSaveFutAttributes}
+        className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+          <div>
+            <h3 className="font-display font-bold text-lg text-slate-900 flex items-center gap-2">
+              <Sliders className="w-5 h-5 text-emerald-600" />
+              <span>Kustomisasi 6 Atribut Kartu FUT (Outfield & Penjaga Gawang)</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Ubah kode singkat (misal <span className="font-mono font-semibold">PAS</span> menjadi kode lain), nama atribut, dan deskripsinya. Otomatis sinkron ke semua Kartu FUT, Radar, Evaluasi, PDF &amp; Ekspor.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={resetCurrentGroup}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Default</span>
+            </button>
+            {collapsible && (
+              <button
+                type="button"
+                onClick={() => setShowFutAttrEditor(false)}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+              >
+                Tutup
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={savingFutAttrs}
+              className="min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{savingFutAttrs ? 'Menyimpan...' : 'Simpan Atribut FUT'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200">
+          <button
+            type="button"
+            onClick={() => setFutAttrGroupTab('outfield')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              futAttrGroupTab === 'outfield'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Outfield ({futOutfieldDraft.map((a) => a.code || '-').join(' · ')})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFutAttrGroupTab('gk')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              futAttrGroupTab === 'gk'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Kiper / GK ({futGkDraft.map((a) => a.code || '-').join(' · ')})
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+          {activeDraft.map((item, idx) => {
+            const def = defaultList[idx];
+            return (
+              <div
+                key={item.key}
+                className={`p-3.5 rounded-xl border space-y-2.5 ${
+                  futAttrGroupTab === 'gk'
+                    ? 'bg-amber-50/40 border-amber-200'
+                    : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    Slot {idx + 1} · Default {def.code}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-slate-900 text-amber-300 font-mono text-[11px] font-bold">
+                    {item.code.trim() || def.code}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                      Kode Kartu
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={8}
+                      value={item.code}
+                      onChange={(e) => updateSlot(idx, 'code', e.target.value)}
+                      placeholder={def.code}
+                      className="w-full min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-mono font-bold text-xs uppercase text-slate-900"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                      Nama Atribut
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={40}
+                      value={item.name}
+                      onChange={(e) => updateSlot(idx, 'name', e.target.value)}
+                      placeholder={def.name}
+                      className="w-full min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                    Deskripsi Singkat
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={item.shortDesc}
+                    onChange={(e) => updateSlot(idx, 'shortDesc', e.target.value)}
+                    placeholder={def.shortDesc}
+                    className="w-full min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs text-slate-700"
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </form>
+    );
+  };
+
   const handleUpdateAdminPasscode = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!auth.currentUser) return;
@@ -1333,6 +1588,26 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         coachSpecialty={coachSpecialty}
         onFeedback={onFeedback}
         onScheduleCreated={() => onChangeTab('schedule')}
+      />
+    );
+  }
+
+  // ==================== TAB: SELEKSI TIM (MATCH & TOURNAMENT SQUAD) ====================
+  if (tab === 'selection') {
+    return (
+      <TeamSelectionView
+        role={role}
+        coachSpecialty={coachSpecialty}
+        players={visiblePlayers}
+        allPlayers={players}
+        coaches={coaches}
+        schedules={schedules}
+        attendance={attendance}
+        teamSelections={teamSelections}
+        currentSemester={currentSemester}
+        clubSettings={clubSettings}
+        actorName={actorName}
+        onFeedback={onFeedback}
       />
     );
   }
@@ -1530,6 +1805,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
         {/* Radar & Statistik Atribut Tim (Putra/Putri) */}
         <TeamAnalyticsSection
           players={visiblePlayers}
+          clubSettings={clubSettings}
           isGkCoach={isGkCoach}
           lockedTeam={isPutraScope ? 'Putra' : isPutriScope ? 'Putri' : undefined}
         />
@@ -1623,7 +1899,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                       Edit Nilai →
                     </button>
                   </div>
-                  <FutRadarChart stats={selectedPlayer.stats} position={selectedPlayer.position} />
+                  <FutRadarChart
+                    stats={selectedPlayer.stats}
+                    position={selectedPlayer.position}
+                    clubSettings={clubSettings}
+                  />
                 </div>
               </div>
 
@@ -1644,7 +1924,12 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
   if (tab === 'fut') {
     const projectedOvr = selectedPlayer ? previewOvr(activePosition, activeStats) : 70;
     const ovrDiff = selectedPlayer ? projectedOvr - selectedPlayer.ovr : 0;
-    const futAttributes = getFutAttributesForPosition(activePosition);
+    const futAttributes = getFutAttributesForPosition(activePosition, clubSettings);
+    const outfieldCodesText = getFutAttributesByGroup(false, clubSettings).map((a) => a.code).join(', ');
+    const gkCodesText = getFutAttributesByGroup(true, clubSettings).map((a) => a.code).join(', ');
+    const gkFullListText = getFutAttributesByGroup(true, clubSettings)
+      .map((a) => `${a.name} (${a.code})`)
+      .join(', ');
 
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1701,8 +1986,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1.5">
                   {activePosition === 'GK'
-                    ? 'Role GK aktif: 6 atribut FUT otomatis menggunakan DIV, HAN, KIC, REF, SPD, POS.'
-                    : 'Posisi outfield menggunakan 6 atribut PAC, SHO, PAS, DRI, DEF, PHY.'}
+                    ? `Role GK aktif: 6 atribut FUT otomatis menggunakan ${gkCodesText}.`
+                    : `Posisi outfield menggunakan 6 atribut ${outfieldCodesText}.`}
                 </p>
               </div>
             )}
@@ -1743,7 +2028,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
 
           {activePosition === 'GK' && (
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium">
-              Mode Penjaga Gawang (GK): seluruh penilaian menyesuaikan atribut khusus kiper — Diving (DIV), Handling (HAN), Kicking (KIC), Reflexes (REF), Speed (SPD), dan Positioning (POS).
+              Mode Penjaga Gawang (GK): seluruh penilaian menyesuaikan atribut khusus kiper — {gkFullListText}.
             </div>
           )}
 
@@ -3274,6 +3559,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             </div>
           </form>
 
+          {/* Customize 6 FUT Attributes Card */}
+          <div className="mt-6">
+            {renderFutAttributeEditorCard(false)}
+          </div>
+
           {/* Admin Security & Passcode Card */}
           <form onSubmit={handleUpdateAdminPasscode} className="mt-6 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
@@ -3398,7 +3688,19 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => downloadImportTemplate('xlsx')}
+                onClick={() => setShowFutAttrEditor((prev) => !prev)}
+                className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  showFutAttrEditor
+                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                    : 'border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950'
+                }`}
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>Edit 6 Atribut FUT</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadImportTemplate('xlsx', clubSettings)}
                 className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
               >
                 Template Excel
@@ -3410,7 +3712,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               </label>
               <button
                 type="button"
-                onClick={() => exportPlayersToSpreadsheet(filteredAdminPlayers, 'csv')}
+                onClick={() => exportPlayersToSpreadsheet(filteredAdminPlayers, 'csv', clubSettings)}
                 disabled={filteredAdminPlayers.length === 0}
                 className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700"
               >
@@ -3418,7 +3720,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => exportPlayersToSpreadsheet(filteredAdminPlayers, 'xlsx')}
+                onClick={() => exportPlayersToSpreadsheet(filteredAdminPlayers, 'xlsx', clubSettings)}
                 disabled={filteredAdminPlayers.length === 0}
                 className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700"
               >
@@ -3435,6 +3737,11 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   setPPos('FLK');
                   setPJersey(10);
                   setPAvatar('');
+                  setPStats({ pac: 72, sho: 70, pas: 72, dri: 72, def: 68, phy: 72 });
+                  setPGoals(0);
+                  setPAssists(0);
+                  setPMatchesPlayed(0);
+                  setPCleanSheets(0);
                   setShowAddPlayer(!showAddPlayer);
                 }}
                 className="min-h-[40px] px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5"
@@ -3444,6 +3751,8 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               </button>
             </div>
           </div>
+
+          {showFutAttrEditor && renderFutAttributeEditorCard(true)}
 
           {/* Import Preview Box */}
           {importPreview && importSummary && (
@@ -3660,128 +3969,394 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
           )}
 
           {/* Add / Edit Single Player Form */}
-          {(showAddPlayer || editingPlayer) && (
-            <form onSubmit={handleSavePlayer} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-              <div className="font-display font-bold text-sm text-slate-900">
-                {editingPlayer ? `Edit Pemain: ${editingPlayer.name}` : 'Tambah Pemain Baru'}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
-                <input
-                  type="text"
-                  required
-                  value={pNisn}
-                  onChange={(e) => setPNisn(e.target.value)}
-                  placeholder="NISN (10 digit)"
-                  className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono"
-                />
-                <input
-                  type="text"
-                  required
-                  value={pName}
-                  onChange={(e) => setPName(e.target.value)}
-                  placeholder="Nama Lengkap"
-                  className="sm:col-span-2 min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                />
-                <select
-                  value={pGender}
-                  onChange={(e) => setPGender(e.target.value as PlayerGender)}
-                  aria-label="Jenis Kelamin"
-                  className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium"
-                >
-                  <option value="Putra">Putra</option>
-                  <option value="Putri">Putri</option>
-                </select>
-                <input
-                  type="text"
-                  required
-                  value={pClass}
-                  onChange={(e) => setPClass(e.target.value)}
-                  placeholder="Kelas (mis. VIII-A)"
-                  className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                />
-                <div className="flex gap-2">
-                  <select
-                    value={pPos}
-                    onChange={(e) => setPPos(e.target.value as FutsalPosition)}
-                    className="flex-1 min-h-[42px] px-2 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                  >
-                    <option value="GK">GK</option>
-                    <option value="ANC">ANC</option>
-                    <option value="FLK">FLK</option>
-                    <option value="PIV">PIV</option>
-                  </select>
-                  <input
-                    type="number"
-                    min={1}
-                    max={99}
-                    value={pJersey}
-                    onChange={(e) => setPJersey(Number(e.target.value))}
-                    className="w-16 min-h-[42px] px-2 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono"
-                  />
-                </div>
-              </div>
-              <div className="p-3.5 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-4">
-                <img
-                  src={pAvatar || getDefaultPlayerAvatar(pPos)}
-                  alt="Pratinjau Foto Pemain"
-                  referrerPolicy="no-referrer"
-                  className="w-16 h-16 rounded-xl object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
-                />
-                <div className="flex-1 min-w-0 space-y-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                      <Camera className="w-3.5 h-3.5" />
-                      <span>Unggah Foto Pemain</span>
-                      <input type="file" accept="image/*" onChange={handlePlayerPhotoUpload} className="hidden" />
-                    </label>
-                    {pAvatar && (
-                      <button
-                        type="button"
-                        onClick={() => setPAvatar('')}
-                        className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Reset Default</span>
-                      </button>
-                    )}
-                    <span className="text-[11px] text-slate-500">
-                      Otomatis muncul di Kartu FUT & Kartu ID Pemain
-                    </span>
+          {(showAddPlayer || editingPlayer) && (() => {
+            const adminFutAttrs = getFutAttributesForPosition(pPos, clubSettings);
+            const projectedAdminOvr = calculateFutOvr(pPos, pStats);
+            const adminOvrDiff = editingPlayer ? projectedAdminOvr - editingPlayer.ovr : 0;
+            const previewAdminPlayer: Player = {
+              id: editingPlayer?.id || 'preview',
+              nisn: pNisn || '0000000000',
+              name: pName || 'Nama Pemain',
+              gender: pGender,
+              className: pClass || 'VIII-A',
+              position: pPos,
+              jerseyNumber: Math.max(1, Math.min(99, Number(pJersey) || 10)),
+              avatarUrl: pAvatar || getDefaultPlayerAvatar(pPos),
+              status: editingPlayer?.status || 'aktif',
+              ovr: projectedAdminOvr,
+              stats: pStats,
+              goals: pGoals,
+              assists: pAssists,
+              matchesPlayed: pMatchesPlayed,
+              cleanSheets: pCleanSheets,
+              createdAt: editingPlayer?.createdAt || '',
+              updatedAt: editingPlayer?.updatedAt || '',
+            };
+
+            return (
+              <form
+                id="admin-player-editor"
+                onSubmit={handleSavePlayer}
+                className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-display font-bold text-sm sm:text-base text-slate-900">
+                    {editingPlayer ? `Edit Pemain & Kartu FUT: ${editingPlayer.name}` : 'Tambah Pemain Baru & Atur Kartu FUT'}
                   </div>
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-slate-900 text-white text-xs font-mono">
+                    <span className="text-slate-300">OVR ({pPos}):</span>
+                    <strong className="text-amber-300 text-sm">{projectedAdminOvr}</strong>
+                    {editingPlayer && adminOvrDiff !== 0 && (
+                      <span className={adminOvrDiff > 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                        ({adminOvrDiff > 0 ? `+${adminOvrDiff}` : adminOvrDiff})
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
                   <input
                     type="text"
-                    value={pAvatar.startsWith('data:') ? '' : pAvatar}
-                    onChange={(e) => setPAvatar(e.target.value)}
-                    placeholder={
-                      pAvatar.startsWith('data:')
-                        ? 'Foto terunggah dari perangkat (atau tempel URL foto lain di sini)'
-                        : 'Opsional: tempel URL foto https://... (kosongkan untuk avatar default)'
-                    }
-                    className="w-full min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-xs"
+                    required
+                    value={pNisn}
+                    onChange={(e) => setPNisn(e.target.value)}
+                    placeholder="NISN (10 digit)"
+                    className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono"
                   />
+                  <input
+                    type="text"
+                    required
+                    value={pName}
+                    onChange={(e) => setPName(e.target.value)}
+                    placeholder="Nama Lengkap"
+                    className="sm:col-span-2 min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                  />
+                  <select
+                    value={pGender}
+                    onChange={(e) => setPGender(e.target.value as PlayerGender)}
+                    aria-label="Jenis Kelamin"
+                    className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium"
+                  >
+                    <option value="Putra">Putra</option>
+                    <option value="Putri">Putri</option>
+                  </select>
+                  <input
+                    type="text"
+                    required
+                    value={pClass}
+                    onChange={(e) => setPClass(e.target.value)}
+                    placeholder="Kelas (mis. VIII-A)"
+                    className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                  />
+                  <div className="flex gap-2">
+                    <select
+                      value={pPos}
+                      onChange={(e) => {
+                        const nextPos = e.target.value as FutsalPosition;
+                        setPPos(nextPos);
+                        if (!editingPlayer) {
+                          const isDefaultOutfield =
+                            pStats.pac === 72 &&
+                            pStats.sho === 70 &&
+                            pStats.pas === 72 &&
+                            pStats.dri === 72 &&
+                            pStats.def === 68 &&
+                            pStats.phy === 72;
+                          const isDefaultGk =
+                            pStats.pac === 75 &&
+                            pStats.sho === 76 &&
+                            pStats.pas === 72 &&
+                            pStats.dri === 78 &&
+                            pStats.def === 66 &&
+                            pStats.phy === 76;
+                          if (nextPos === 'GK' && isDefaultOutfield) {
+                            setPStats({ pac: 75, sho: 76, pas: 72, dri: 78, def: 66, phy: 76 });
+                          } else if (nextPos !== 'GK' && isDefaultGk) {
+                            setPStats({ pac: 72, sho: 70, pas: 72, dri: 72, def: 68, phy: 72 });
+                          }
+                        }
+                      }}
+                      aria-label="Posisi Pemain"
+                      className="flex-1 min-h-[42px] px-2 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                    >
+                      <option value="GK">GK</option>
+                      <option value="ANC">ANC</option>
+                      <option value="FLK">FLK</option>
+                      <option value="PIV">PIV</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={1}
+                      max={99}
+                      value={pJersey}
+                      onChange={(e) => setPJersey(Number(e.target.value))}
+                      className="w-16 min-h-[42px] px-2 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono"
+                    />
+                  </div>
                 </div>
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAddPlayer(false);
-                    setEditingPlayer(null);
-                    setPAvatar('');
-                  }}
-                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
-                >
-                  Simpan Pemain
-                </button>
-              </div>
-            </form>
-          )}
+
+                <div className="p-3.5 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-4">
+                  <img
+                    src={pAvatar || getDefaultPlayerAvatar(pPos)}
+                    alt="Pratinjau Foto Pemain"
+                    referrerPolicy="no-referrer"
+                    className="w-16 h-16 rounded-xl object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
+                  />
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>Unggah Foto Pemain</span>
+                        <input type="file" accept="image/*" onChange={handlePlayerPhotoUpload} className="hidden" />
+                      </label>
+                      {pAvatar && (
+                        <button
+                          type="button"
+                          onClick={() => setPAvatar('')}
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Reset Default</span>
+                        </button>
+                      )}
+                      <span className="text-[11px] text-slate-500">
+                        Otomatis muncul di Kartu FUT & Kartu ID Pemain
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={pAvatar.startsWith('data:') ? '' : pAvatar}
+                      onChange={(e) => setPAvatar(e.target.value)}
+                      placeholder={
+                        pAvatar.startsWith('data:')
+                          ? 'Foto terunggah dari perangkat (atau tempel URL foto lain di sini)'
+                          : 'Opsional: tempel URL foto https://... (kosongkan untuk avatar default)'
+                      }
+                      className="w-full min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* FUT Card Attributes & Match Stats Editor */}
+                <div id="admin-fut-skill-section" className="p-4 rounded-xl bg-white border border-slate-200 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div>
+                      <h4 className="font-display font-bold text-sm text-slate-900 flex items-center gap-1.5">
+                        <Sliders className="w-4 h-4 text-emerald-600" />
+                        <span>
+                          Atribut &amp; Skill Kartu FUT (
+                          {pPos === 'GK' ? 'Kiper' : 'Outfield'}: {adminFutAttrs.map((a) => a.code).join(', ')})
+                        </span>
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Ubah nilai skill (30–99) melalui slider atau angka langsung. OVR &amp; tampilan Kartu FUT terhitung otomatis sesuai posisi.
+                      </p>
+                    </div>
+                    {editingPlayer && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPStats({ ...editingPlayer.stats });
+                          setPGoals(editingPlayer.goals);
+                          setPAssists(editingPlayer.assists);
+                          setPMatchesPlayed(editingPlayer.matchesPlayed);
+                          setPCleanSheets(editingPlayer.cleanSheets);
+                        }}
+                        className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset Skill Awal</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div
+                    className={`p-3 rounded-xl border text-xs font-medium flex flex-wrap items-center justify-between gap-2 ${
+                      pPos === 'GK'
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+                    }`}
+                  >
+                    <div>
+                      {pPos === 'GK' ? 'Mode Penjaga Gawang (GK) aktif:' : `Mode Outfield (${pPos}) aktif:`}{' '}
+                      6 atribut Kartu FUT menggunakan{' '}
+                      {adminFutAttrs.map((attr, idx) => (
+                        <React.Fragment key={attr.key}>
+                          {idx > 0 ? ', ' : ''}
+                          <strong>{attr.code}</strong> ({attr.name})
+                        </React.Fragment>
+                      ))}
+                      .
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFutAttrGroupTab(pPos === 'GK' ? 'gk' : 'outfield');
+                        setShowFutAttrEditor(true);
+                        window.setTimeout(() => {
+                          document.getElementById('admin-fut-label-editor')?.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'start',
+                          });
+                        }, 40);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-current/25 bg-white/70 hover:bg-white text-[11px] font-semibold shrink-0"
+                    >
+                      Ubah Nama Atribut
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                    <div className="lg:col-span-8 space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {adminFutAttrs.map((attr) => (
+                          <div
+                            key={attr.key}
+                            className={`p-3 rounded-xl border ${
+                              pPos === 'GK'
+                                ? 'bg-amber-50/40 border-amber-200/80'
+                                : 'bg-slate-50 border-slate-200'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <div>
+                                <label
+                                  htmlFor={`admin-fut-${attr.key}`}
+                                  className="text-xs font-bold text-slate-800 flex items-center gap-1.5"
+                                >
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-extrabold ${
+                                      pPos === 'GK'
+                                        ? 'bg-amber-200/80 text-amber-950'
+                                        : 'bg-slate-200 text-slate-800'
+                                    }`}
+                                  >
+                                    {attr.code}
+                                  </span>
+                                  <span>{attr.label.replace(`${attr.code} · `, '')}</span>
+                                </label>
+                                <span className="text-[10px] text-slate-500 block mt-0.5">{attr.shortDesc}</span>
+                              </div>
+                              <input
+                                type="number"
+                                min={30}
+                                max={99}
+                                value={pStats[attr.key]}
+                                onChange={(e) => {
+                                  const raw = Number(e.target.value);
+                                  const nextVal = Number.isFinite(raw) ? Math.max(30, Math.min(99, Math.round(raw))) : 30;
+                                  setPStats((prev) => ({ ...prev, [attr.key]: nextVal }));
+                                }}
+                                aria-label={`Nilai angka ${attr.label}`}
+                                className="w-14 min-h-[32px] px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-center font-mono font-bold text-sm text-slate-900"
+                              />
+                            </div>
+                            <input
+                              id={`admin-fut-${attr.key}`}
+                              type="range"
+                              min={30}
+                              max={99}
+                              value={pStats[attr.key]}
+                              onChange={(e) =>
+                                setPStats((prev) => ({ ...prev, [attr.key]: Number(e.target.value) }))
+                              }
+                              className={`w-full cursor-pointer ${
+                                pPos === 'GK' ? 'accent-amber-600' : 'accent-emerald-600'
+                              }`}
+                            />
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">Total Gol</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={5000}
+                            value={pGoals}
+                            onChange={(e) => setPGoals(Math.max(0, Number(e.target.value) || 0))}
+                            className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-sm font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">Total Assist</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={5000}
+                            value={pAssists}
+                            onChange={(e) => setPAssists(Math.max(0, Number(e.target.value) || 0))}
+                            className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-sm font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">Main (Laga)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={5000}
+                            value={pMatchesPlayed}
+                            onChange={(e) => setPMatchesPlayed(Math.max(0, Number(e.target.value) || 0))}
+                            className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-sm font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">Clean Sheet</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={5000}
+                            value={pCleanSheets}
+                            onChange={(e) => setPCleanSheets(Math.max(0, Number(e.target.value) || 0))}
+                            className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-sm font-mono"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-4 bg-slate-900 rounded-2xl p-4 flex flex-col items-center justify-center">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300 mb-2">
+                        Pratinjau Kartu FUT
+                      </div>
+                      <FutCard
+                        player={previewAdminPlayer}
+                        clubSettings={clubSettings}
+                        deltaOvr={editingPlayer ? adminOvrDiff : undefined}
+                        compact
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAddPlayer(false);
+                      setEditingPlayer(null);
+                      setPAvatar('');
+                      setPStats({ pac: 72, sho: 70, pas: 72, dri: 72, def: 68, phy: 72 });
+                      setPGoals(0);
+                      setPAssists(0);
+                      setPMatchesPlayed(0);
+                      setPCleanSheets(0);
+                    }}
+                    className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                  >
+                    Simpan Pemain
+                  </button>
+                </div>
+              </form>
+            );
+          })()}
 
           {/* Search & Multi-Filter Controls for Admin Player Table */}
           <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50/90 border border-slate-200 space-y-3">
@@ -3907,6 +4482,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                   <th className="px-4 py-3 font-semibold">Jenis Kelamin</th>
                   <th className="px-4 py-3 font-semibold">Kelas</th>
                   <th className="px-4 py-3 font-semibold">Posisi</th>
+                  <th className="px-4 py-3 font-semibold">Atribut Kartu FUT</th>
                   <th className="px-4 py-3 font-semibold text-right">OVR</th>
                   <th className="px-4 py-3 font-semibold text-right">Aksi</th>
                 </tr>
@@ -3914,7 +4490,7 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {filteredAdminPlayers.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center">
+                    <td colSpan={8} className="px-4 py-10 text-center">
                       <div className="text-sm font-semibold text-slate-700">
                         {players.length === 0
                           ? 'Belum ada data pemain terdaftar.'
@@ -3932,78 +4508,129 @@ export const CoachAdminViews: React.FC<CoachAdminViewsProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  filteredAdminPlayers.map((p) => (
-                    <tr key={p.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums">{p.nisn}</td>
-                      <td className="px-4 py-3 font-semibold text-slate-900">
-                        <div className="flex items-center gap-2.5">
-                          {p.avatarUrl ? (
-                            <img
-                              src={p.avatarUrl}
-                              alt={p.name}
-                              referrerPolicy="no-referrer"
-                              className="w-9 h-9 rounded-lg object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
-                            />
-                          ) : (
-                            <div className="w-9 h-9 rounded-lg border border-slate-200 bg-slate-900 text-amber-300 font-display font-bold text-xs flex items-center justify-center shrink-0">
-                              {p.name
-                                .split(' ')
-                                .slice(0, 2)
-                                .map((n) => n[0])
-                                .join('')
-                                .toUpperCase()}
+                  filteredAdminPlayers.map((p) => {
+                    const rowAttrs = getFutAttributesForPosition(p.position, clubSettings);
+                    const openEditorForPlayer = (scrollTargetId: string) => {
+                      setEditingPlayer(p);
+                      setPNisn(p.nisn);
+                      setPName(p.name);
+                      setPGender(p.gender === 'Putri' ? 'Putri' : 'Putra');
+                      setPClass(p.className);
+                      setPPos(p.position);
+                      setPJersey(p.jerseyNumber);
+                      setPAvatar(p.avatarUrl);
+                      setPStats({ ...p.stats });
+                      setPGoals(p.goals);
+                      setPAssists(p.assists);
+                      setPMatchesPlayed(p.matchesPlayed);
+                      setPCleanSheets(p.cleanSheets);
+                      window.setTimeout(() => {
+                        document.getElementById(scrollTargetId)?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                      }, 40);
+                    };
+
+                    return (
+                      <tr key={p.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums">{p.nisn}</td>
+                        <td className="px-4 py-3 font-semibold text-slate-900">
+                          <div className="flex items-center gap-2.5">
+                            {p.avatarUrl ? (
+                              <img
+                                src={p.avatarUrl}
+                                alt={p.name}
+                                referrerPolicy="no-referrer"
+                                className="w-9 h-9 rounded-lg object-cover object-top border border-slate-200 bg-slate-100 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-lg border border-slate-200 bg-slate-900 text-amber-300 font-display font-bold text-xs flex items-center justify-center shrink-0">
+                                {p.name
+                                  .split(' ')
+                                  .slice(0, 2)
+                                  .map((n) => n[0])
+                                  .join('')
+                                  .toUpperCase()}
+                              </div>
+                            )}
+                            <div>
+                              {p.name} <span className="text-xs font-mono text-slate-400">#{p.jerseyNumber}</span>
                             </div>
-                          )}
-                          <div>
-                            {p.name} <span className="text-xs font-mono text-slate-400">#{p.jerseyNumber}</span>
                           </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-xs">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-md font-semibold ${
-                            p.gender === 'Putri'
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                              : 'bg-sky-50 text-sky-700 border border-sky-200'
-                          }`}
-                        >
-                          {p.gender}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-600">{p.className}</td>
-                      <td className="px-4 py-3 font-mono text-xs font-bold text-slate-700">{p.position}</td>
-                      <td className="px-4 py-3 text-right font-mono font-bold text-slate-900 tabular-nums">{p.ovr}</td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            title={`Edit ${p.name}`}
-                            onClick={() => {
-                              setEditingPlayer(p);
-                              setPNisn(p.nisn);
-                              setPName(p.name);
-                              setPGender(p.gender === 'Putri' ? 'Putri' : 'Putra');
-                              setPClass(p.className);
-                              setPPos(p.position);
-                              setPJersey(p.jerseyNumber);
-                              setPAvatar(p.avatarUrl);
-                            }}
-                            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600"
+                        </td>
+                        <td className="px-4 py-3 text-xs">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md font-semibold ${
+                              p.gender === 'Putri'
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-sky-50 text-sky-700 border border-sky-200'
+                            }`}
                           >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            title={`Hapus ${p.name}`}
-                            onClick={() => setConfirmDeletePlayer(p)}
-                            className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"
+                            {p.gender}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-600">{p.className}</td>
+                        <td className="px-4 py-3 font-mono text-xs font-bold">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded ${
+                              p.position === 'GK'
+                                ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
                           >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                            {p.position}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1 max-w-[230px]">
+                            {rowAttrs.map((attr) => (
+                              <span
+                                key={attr.key}
+                                className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold tabular-nums ${
+                                  p.position === 'GK'
+                                    ? 'bg-amber-50 text-amber-900 border border-amber-200'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {attr.code} {p.stats[attr.key]}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-bold text-slate-900 tabular-nums">{p.ovr}</td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              title={`Ubah Atribut & Skill FUT ${p.name}`}
+                              onClick={() => openEditorForPlayer('admin-fut-skill-section')}
+                              className="px-2 py-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold inline-flex items-center gap-1"
+                            >
+                              <Sliders className="w-3.5 h-3.5" />
+                              <span className="hidden xl:inline">FUT</span>
+                            </button>
+                            <button
+                              type="button"
+                              title={`Edit Biodata & Skill ${p.name}`}
+                              onClick={() => openEditorForPlayer('admin-player-editor')}
+                              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              title={`Hapus ${p.name}`}
+                              onClick={() => setConfirmDeletePlayer(p)}
+                              className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

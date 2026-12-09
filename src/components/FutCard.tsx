@@ -219,8 +219,8 @@ export const FutCard: React.FC<FutCardProps> = ({
 
       {/* 6 FUT Attributes Grid */}
       <div className={`relative px-5 ${compact ? 'py-3' : 'py-3.5'} grid grid-cols-2 gap-x-6 gap-y-1.5`}>
-        {getFutCardGridAttributes(player.position).map((attr) => (
-          <div key={attr.code} className="flex items-center justify-between text-sm">
+        {getFutCardGridAttributes(player.position, clubSettings).map((attr) => (
+          <div key={attr.key} className="flex items-center justify-between text-sm">
             <span className={`font-mono font-bold tabular-nums text-base ${tier.statColor}`}>{player.stats[attr.key]}</span>
             <span className={`font-display font-bold tracking-wider text-xs ${tier.mutedColor}`}>{attr.code}</span>
           </div>

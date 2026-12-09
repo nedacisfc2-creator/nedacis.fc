@@ -1,10 +1,11 @@
 import React from 'react';
-import type { AttendanceRecord, FutStats, FutsalPosition, Player, SkillEvaluation, TrainingSchedule } from '../types';
-import { GK_ATTRIBUTES, OUTFIELD_ATTRIBUTES, getFutAttributesForPosition } from '../lib/futAttributes';
+import type { AttendanceRecord, ClubSettings, FutStats, FutsalPosition, Player, SkillEvaluation, TrainingSchedule } from '../types';
+import { getFutAttributesByGroup, getFutAttributesForPosition } from '../lib/futAttributes';
 
 interface RadarProps {
   stats: FutStats;
   position?: FutsalPosition;
+  clubSettings?: ClubSettings;
   compareStats?: FutStats;
   compareLabel?: string;
 }
@@ -12,6 +13,7 @@ interface RadarProps {
 export const FutRadarChart: React.FC<RadarProps> = ({
   stats,
   position = 'FLK',
+  clubSettings,
   compareStats,
   compareLabel = 'Rata-rata Tim',
 }) => {
@@ -19,7 +21,7 @@ export const FutRadarChart: React.FC<RadarProps> = ({
   const cx = size / 2;
   const cy = size / 2;
   const radius = 88;
-  const keys = getFutAttributesForPosition(position).map((attr) => ({
+  const keys = getFutAttributesForPosition(position, clubSettings).map((attr) => ({
     key: attr.key,
     label: attr.code,
   }));
@@ -546,6 +548,7 @@ type TeamFilterOption = 'all' | 'Putra' | 'Putri';
 
 interface TeamAnalyticsSectionProps {
   players: Player[];
+  clubSettings?: ClubSettings;
   isGkCoach?: boolean;
   lockedTeam?: 'Putra' | 'Putri';
 }
@@ -630,6 +633,7 @@ function computeTeamMetrics(subset: Player[]): ComputedTeamMetrics {
 
 export const TeamAnalyticsSection: React.FC<TeamAnalyticsSectionProps> = ({
   players,
+  clubSettings,
   isGkCoach = false,
   lockedTeam,
 }) => {
@@ -661,7 +665,7 @@ export const TeamAnalyticsSection: React.FC<TeamAnalyticsSectionProps> = ({
         ? putriMetrics
         : allMetrics;
 
-  const attrMeta = isGkCoach ? GK_ATTRIBUTES : OUTFIELD_ATTRIBUTES;
+  const attrMeta = getFutAttributesByGroup(isGkCoach, clubSettings);
   const showDualComparison =
     effectiveFilter === 'all' && putraMetrics.count > 0 && putriMetrics.count > 0;
 
@@ -714,8 +718,8 @@ export const TeamAnalyticsSection: React.FC<TeamAnalyticsSectionProps> = ({
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             {isGkCoach
-              ? 'Rata-rata profil atribut penjaga gawang (DIV · HAN · KIC · REF · SPD · POS) dan kontribusi skuad'
-              : 'Rata-rata profil atribut futsal (PAC · SHO · PAS · DRI · DEF · PHY) dan statistik kolektif tim'}
+              ? `Rata-rata profil atribut penjaga gawang (${attrMeta.map((a) => a.code).join(' · ')}) dan kontribusi skuad`
+              : `Rata-rata profil atribut futsal (${attrMeta.map((a) => a.code).join(' · ')}) dan statistik kolektif tim`}
           </p>
         </div>
 

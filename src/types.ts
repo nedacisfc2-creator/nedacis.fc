@@ -12,6 +12,13 @@ export interface FutStats {
   phy: number;
 }
 
+export interface FutAttributeConfigItem {
+  key: keyof FutStats;
+  code: string;
+  name: string;
+  shortDesc: string;
+}
+
 export interface ClubSettings {
   schoolName: string;
   teamName: string;
@@ -33,6 +40,8 @@ export interface ClubSettings {
   currentSemester: string;
   accentTheme: 'emerald' | 'gold' | 'crimson';
   playerCount?: number;
+  futOutfieldAttributes?: FutAttributeConfigItem[];
+  futGkAttributes?: FutAttributeConfigItem[];
 }
 
 export interface Player {
@@ -214,11 +223,37 @@ export interface AppNotification {
   id: string;
   targetRole: 'all' | 'player' | 'coach' | 'admin';
   targetPlayerId: string | null;
-  type: 'jadwal' | 'absensi' | 'fut_update' | 'pengumuman' | 'raport';
+  type: 'jadwal' | 'absensi' | 'fut_update' | 'pengumuman' | 'raport' | 'seleksi';
   title: string;
   message: string;
   readBy: string[];
   createdAt: string;
+}
+
+export type SelectionEventType = 'turnamen' | 'pertandingan' | 'ujicoba';
+export type SelectionSquadGroup = 'inti' | 'cadangan' | 'standby';
+export type SelectionStatus = 'draft' | 'final';
+
+export interface SelectedPlayerEntry {
+  playerId: string;
+  group: SelectionSquadGroup;
+  roleNote?: string;
+}
+
+export interface TeamSelection {
+  id: string;
+  title: string;
+  eventType: SelectionEventType;
+  eventDate: string;
+  location: string;
+  targetGroup: ScheduleTargetGroup;
+  status: SelectionStatus;
+  notes: string;
+  entries: SelectedPlayerEntry[];
+  selectedPlayerIds?: string[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SessionUser {
@@ -238,6 +273,7 @@ export interface BootstrapData {
   gallery: GalleryItem[];
   schedules: TrainingSchedule[];
   programs: TrainingProgram[];
+  teamSelections: TeamSelection[];
   attendance: AttendanceRecord[];
   evaluations: SkillEvaluation[];
   announcements: Announcement[];

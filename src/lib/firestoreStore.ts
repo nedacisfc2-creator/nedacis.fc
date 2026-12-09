@@ -23,7 +23,12 @@ import {
   type User,
 } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
-import { calculateFutOvr } from './futAttributes';
+import {
+  calculateFutOvr,
+  DEFAULT_GK_CONFIG,
+  DEFAULT_OUTFIELD_CONFIG,
+  normalizeFutAttributeConfigs,
+} from './futAttributes';
 import { inferCoachPriority, normalizeCoachSpecialty, sortCoaches } from './coachOrder';
 import { buildReportDescriptionTemplate } from './reportTemplates';
 import type {
@@ -48,9 +53,14 @@ import type {
   PlayerGender,
   ScheduleStatus,
   ScheduleTargetGroup,
+  SelectedPlayerEntry,
+  SelectionEventType,
+  SelectionSquadGroup,
+  SelectionStatus,
   SemesterReport,
   SessionUser,
   SkillEvaluation,
+  TeamSelection,
   TrainingDrill,
   TrainingProgram,
   TrainingSchedule,
@@ -80,6 +90,8 @@ export const DEFAULT_CLUB_SETTINGS: ClubSettings = {
   whatsapp: '0265-771234',
   currentSemester: DEFAULT_SEMESTER,
   accentTheme: 'emerald',
+  futOutfieldAttributes: DEFAULT_OUTFIELD_CONFIG,
+  futGkAttributes: DEFAULT_GK_CONFIG,
 };
 
 const STRIKER_AVATAR = '/src/assets/images/player_avatar_striker_1796372632093.jpg';
@@ -163,6 +175,8 @@ function docToClubSettings(raw: Record<string, unknown> | undefined): ClubSettin
     currentSemester: String(raw.currentSemester || DEFAULT_SEMESTER),
     accentTheme: theme,
     playerCount: typeof raw.playerCount === 'number' ? raw.playerCount : undefined,
+    futOutfieldAttributes: normalizeFutAttributeConfigs(raw.futOutfieldAttributes, DEFAULT_OUTFIELD_CONFIG),
+    futGkAttributes: normalizeFutAttributeConfigs(raw.futGkAttributes, DEFAULT_GK_CONFIG),
   };
 }
 
@@ -290,6 +304,53 @@ function docToProgram(id: string, d: Record<string, unknown>): TrainingProgram {
   };
 }
 
+function sanitizeSelectionEntries(raw: unknown): SelectedPlayerEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: SelectedPlayerEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const pid = sanitizeDocId(String(rec.playerId || ''), '');
+    if (!pid || seen.has(pid)) continue;
+    seen.add(pid);
+    const grpRaw = String(rec.group || '').trim();
+    const group: SelectionSquadGroup =
+      grpRaw === 'inti' || grpRaw === 'cadangan' || grpRaw === 'standby' ? grpRaw : 'cadangan';
+    const note = typeof rec.roleNote === 'string' ? rec.roleNote.trim().slice(0, 80) : '';
+    out.push(note ? { playerId: pid, group, roleNote: note } : { playerId: pid, group });
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+
+function docToTeamSelection(id: string, d: Record<string, unknown>): TeamSelection {
+  const evtRaw = String(d.eventType || 'turnamen');
+  const eventType: SelectionEventType =
+    evtRaw === 'pertandingan' || evtRaw === 'ujicoba' ? evtRaw : 'turnamen';
+  const stRaw = String(d.status || 'draft');
+  const status: SelectionStatus = stRaw === 'final' ? 'final' : 'draft';
+  const entries = sanitizeSelectionEntries(d.entries);
+  const selectedPlayerIds = Array.isArray(d.selectedPlayerIds)
+    ? d.selectedPlayerIds.map((x) => String(x)).filter(Boolean)
+    : entries.map((e) => e.playerId);
+  return {
+    id: String(d.id || id),
+    title: String(d.title || ''),
+    eventType,
+    eventDate: String(d.eventDate || ''),
+    location: String(d.location || ''),
+    targetGroup: normalizeTargetGroup(d.targetGroup),
+    status,
+    notes: String(d.notes || ''),
+    entries,
+    selectedPlayerIds,
+    createdBy: String(d.createdBy || ''),
+    createdAt: toIsoString(d.createdAt, new Date().toISOString()),
+    updatedAt: toIsoString(d.updatedAt, new Date().toISOString()),
+  };
+}
+
 function docToAttendance(id: string, d: Record<string, unknown>): AttendanceRecord {
   return {
     id: String(d.id || id),
@@ -366,7 +427,7 @@ function docToNotification(id: string, d: Record<string, unknown>): AppNotificat
       ? d.targetRole
       : 'all') as AppNotification['targetRole'],
     targetPlayerId: d.targetPlayerId ? String(d.targetPlayerId) : null,
-    type: (['jadwal', 'absensi', 'fut_update', 'pengumuman', 'raport'].includes(String(d.type))
+    type: (['jadwal', 'absensi', 'fut_update', 'pengumuman', 'raport', 'seleksi'].includes(String(d.type))
       ? d.type
       : 'pengumuman') as AppNotification['type'],
     title: String(d.title || ''),
@@ -1585,6 +1646,7 @@ export interface LiveStoreState {
   gallery: GalleryItem[];
   schedules: TrainingSchedule[];
   programs: TrainingProgram[];
+  teamSelections: TeamSelection[];
   attendance: AttendanceRecord[];
   evaluations: SkillEvaluation[];
   announcements: Announcement[];
@@ -1600,6 +1662,7 @@ export function createEmptyStoreState(): LiveStoreState {
     gallery: [],
     schedules: [],
     programs: [],
+    teamSelections: [],
     attendance: [],
     evaluations: [],
     announcements: [],
@@ -1866,7 +1929,7 @@ export function subscribeAllData(
     )
   );
 
-  // 6. Training Programs (Admin & Coach only)
+  // 6. Training Programs (Admin & Coach) & Team Selections (Admin, Coach, or Selected Player)
   if (user.role === 'admin' || user.role === 'coach') {
     unsubs.push(
       onSnapshot(
@@ -1880,8 +1943,38 @@ export function subscribeAllData(
         (err) => handleListenerError(err, OperationType.LIST, 'trainingPrograms')
       )
     );
-  } else {
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'teamSelections'), limit(100)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => docToTeamSelection(d.id, d.data() as Record<string, unknown>))
+            .sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.updatedAt.localeCompare(a.updatedAt));
+          onUpdate({ teamSelections: list });
+        },
+        (err) => handleListenerError(err, OperationType.LIST, 'teamSelections')
+      )
+    );
+  } else if (user.role === 'player' && user.playerId) {
     onUpdate({ programs: [] });
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'teamSelections'),
+          where('selectedPlayerIds', 'array-contains', user.playerId),
+          limit(50)
+        ),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => docToTeamSelection(d.id, d.data() as Record<string, unknown>))
+            .sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.updatedAt.localeCompare(a.updatedAt));
+          onUpdate({ teamSelections: list });
+        },
+        (err) => handleListenerError(err, OperationType.LIST, 'teamSelections')
+      )
+    );
+  } else {
+    onUpdate({ programs: [], teamSelections: [] });
   }
 
   // 7. Attendance
@@ -2069,6 +2162,8 @@ export async function updateClubSettings(next: ClubSettings): Promise<ClubSettin
     currentSemester: next.currentSemester.trim().slice(0, 40) || DEFAULT_SEMESTER,
     accentTheme: next.accentTheme === 'gold' || next.accentTheme === 'crimson' ? next.accentTheme : 'emerald',
     ...(typeof next.playerCount === 'number' ? { playerCount: next.playerCount } : {}),
+    futOutfieldAttributes: normalizeFutAttributeConfigs(next.futOutfieldAttributes, DEFAULT_OUTFIELD_CONFIG),
+    futGkAttributes: normalizeFutAttributeConfigs(next.futGkAttributes, DEFAULT_GK_CONFIG),
   };
 
   await setDoc(
@@ -2093,6 +2188,10 @@ export async function createPlayer(input: {
   avatarUrl?: string;
   status?: Player['status'];
   stats?: Partial<FutStats>;
+  goals?: number;
+  assists?: number;
+  matchesPlayed?: number;
+  cleanSheets?: number;
 }): Promise<Player> {
   const nisn = input.nisn.trim();
   if (!/^[a-zA-Z0-9_-]{3,30}$/.test(nisn)) {
@@ -2121,6 +2220,12 @@ export async function createPlayer(input: {
   const ovr = calculateFutOvr(pos, stats);
   const status = input.status || 'aktif';
   const avatarUrl = (input.avatarUrl ?? (pos === 'GK' ? KEEPER_AVATAR : '')).slice(0, 350000);
+  const clampMatchCount = (val?: number) =>
+    val !== undefined && Number.isFinite(val) ? Math.max(0, Math.min(5000, Math.round(val))) : 0;
+  const goals = clampMatchCount(input.goals);
+  const assists = clampMatchCount(input.assists);
+  const matchesPlayed = clampMatchCount(input.matchesPlayed);
+  const cleanSheets = clampMatchCount(input.cleanSheets);
 
   const batch = writeBatch(db);
   batch.set(doc(db, 'players', id), {
@@ -2135,10 +2240,10 @@ export async function createPlayer(input: {
     status,
     ovr,
     stats,
-    goals: 0,
-    assists: 0,
-    matchesPlayed: 0,
-    cleanSheets: 0,
+    goals,
+    assists,
+    matchesPlayed,
+    cleanSheets,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -2162,10 +2267,10 @@ export async function createPlayer(input: {
     status,
     ovr,
     stats,
-    goals: 0,
-    assists: 0,
-    matchesPlayed: 0,
-    cleanSheets: 0,
+    goals,
+    assists,
+    matchesPlayed,
+    cleanSheets,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -2182,6 +2287,11 @@ export async function updatePlayer(
     jerseyNumber?: number;
     avatarUrl?: string;
     status?: Player['status'];
+    stats?: Partial<FutStats>;
+    goals?: number;
+    assists?: number;
+    matchesPlayed?: number;
+    cleanSheets?: number;
   }
 ): Promise<void> {
   const nextNisn = (patch.nisn ?? existing.nisn).trim();
@@ -2197,8 +2307,18 @@ export async function updatePlayer(
 
   const nextPos = patch.position && ['GK', 'ANC', 'FLK', 'PIV'].includes(patch.position) ? patch.position : existing.position;
   const nextGender: PlayerGender = normalizePlayerGenderValue(patch.gender ?? existing.gender);
-  const nextOvr = calculateFutOvr(nextPos, existing.stats);
+  const nextStats: FutStats = {
+    pac: clampStat(patch.stats?.pac, existing.stats.pac),
+    sho: clampStat(patch.stats?.sho, existing.stats.sho),
+    pas: clampStat(patch.stats?.pas, existing.stats.pas),
+    dri: clampStat(patch.stats?.dri, existing.stats.dri),
+    def: clampStat(patch.stats?.def, existing.stats.def),
+    phy: clampStat(patch.stats?.phy, existing.stats.phy),
+  };
+  const nextOvr = calculateFutOvr(nextPos, nextStats);
   const nextStatus = patch.status ?? existing.status;
+  const clampMatchStat = (val: number | undefined, fallback: number) =>
+    val !== undefined && Number.isFinite(val) ? Math.max(0, Math.min(5000, Math.round(val))) : fallback;
 
   let nextAvatar = patch.avatarUrl !== undefined ? patch.avatarUrl.slice(0, 350000) : existing.avatarUrl;
   if (patch.avatarUrl === undefined && nextPos === 'GK' && (!existing.avatarUrl || existing.avatarUrl === STRIKER_AVATAR)) {
@@ -2215,7 +2335,12 @@ export async function updatePlayer(
     jerseyNumber: Math.max(1, Math.min(99, Number(patch.jerseyNumber ?? existing.jerseyNumber) || 10)),
     avatarUrl: nextAvatar,
     status: nextStatus,
+    stats: nextStats,
     ovr: nextOvr,
+    goals: clampMatchStat(patch.goals, existing.goals),
+    assists: clampMatchStat(patch.assists, existing.assists),
+    matchesPlayed: clampMatchStat(patch.matchesPlayed, existing.matchesPlayed),
+    cleanSheets: clampMatchStat(patch.cleanSheets, existing.cleanSheets),
     updatedAt: serverTimestamp(),
   });
 
@@ -3064,6 +3189,168 @@ export async function convertProgramToSchedule(
   });
 }
 
+// ---------- TEAM SELECTIONS (MATCH / TOURNAMENT SQUAD GROUPING) ----------
+function squadGroupLabel(group: SelectionSquadGroup): string {
+  if (group === 'inti') return 'Skuad Inti (Lineup Utama)';
+  if (group === 'standby') return 'Daftar Tunggu / Standby';
+  return 'Pemain Cadangan';
+}
+
+async function notifySelectedPlayersBatch(params: {
+  title: string;
+  eventDate: string;
+  location: string;
+  status: SelectionStatus;
+  entriesToNotify: SelectedPlayerEntry[];
+}): Promise<void> {
+  if (params.entriesToNotify.length === 0) return;
+  const CHUNK = 50;
+  const statusText = params.status === 'final' ? 'SKUAD RESMI' : 'KANDIDAT SELEKSI';
+  for (let i = 0; i < params.entriesToNotify.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (const entry of params.entriesToNotify.slice(i, i + CHUNK)) {
+      const nid = makeId('ntf');
+      const rolePart = entry.roleNote ? ` · Peran: ${entry.roleNote}` : '';
+      batch.set(doc(db, 'notifications', nid), {
+        id: nid,
+        targetRole: 'player',
+        targetPlayerId: entry.playerId,
+        type: 'seleksi',
+        title: `Terpilih Seleksi Tim (${statusText}): ${params.title}`.slice(0, 160),
+        message: `Anda ditetapkan masuk kelompok ${squadGroupLabel(entry.group)}${rolePart} pada ${params.eventDate || '-'} di ${params.location || '-'}.`.slice(0, 600),
+        readBy: [],
+        createdAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  }
+}
+
+export async function createTeamSelection(input: {
+  title: string;
+  eventType: SelectionEventType;
+  eventDate: string;
+  location: string;
+  targetGroup: ScheduleTargetGroup;
+  status: SelectionStatus;
+  notes: string;
+  entries: SelectedPlayerEntry[];
+  createdBy: string;
+}): Promise<TeamSelection> {
+  const id = makeId('sel');
+  const title = input.title.trim().slice(0, 160) || 'Seleksi Skuad Turnamen';
+  const eventType: SelectionEventType =
+    input.eventType === 'pertandingan' || input.eventType === 'ujicoba' ? input.eventType : 'turnamen';
+  const eventDate = input.eventDate.trim().slice(0, 30);
+  const location = input.location.trim().slice(0, 160);
+  const targetGroup = normalizeTargetGroup(input.targetGroup);
+  const status: SelectionStatus = input.status === 'final' ? 'final' : 'draft';
+  const notes = input.notes.trim().slice(0, 600);
+  const entries = sanitizeSelectionEntries(input.entries);
+  const selectedPlayerIds = entries.map((e) => e.playerId);
+  const createdBy = (input.createdBy || 'Pelatih').trim().slice(0, 100);
+
+  await setDoc(doc(db, 'teamSelections', id), {
+    id,
+    title,
+    eventType,
+    eventDate,
+    location,
+    targetGroup,
+    status,
+    notes,
+    entries,
+    selectedPlayerIds,
+    createdBy,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  await notifySelectedPlayersBatch({
+    title,
+    eventDate,
+    location,
+    status,
+    entriesToNotify: entries,
+  }).catch(() => {});
+
+  const nowIso = new Date().toISOString();
+  return {
+    id,
+    title,
+    eventType,
+    eventDate,
+    location,
+    targetGroup,
+    status,
+    notes,
+    entries,
+    selectedPlayerIds,
+    createdBy,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function updateTeamSelection(
+  id: string,
+  input: {
+    title: string;
+    eventType: SelectionEventType;
+    eventDate: string;
+    location: string;
+    targetGroup: ScheduleTargetGroup;
+    status: SelectionStatus;
+    notes: string;
+    entries: SelectedPlayerEntry[];
+  },
+  previousSelection?: TeamSelection
+): Promise<void> {
+  const title = input.title.trim().slice(0, 160) || 'Seleksi Skuad Turnamen';
+  const eventType: SelectionEventType =
+    input.eventType === 'pertandingan' || input.eventType === 'ujicoba' ? input.eventType : 'turnamen';
+  const eventDate = input.eventDate.trim().slice(0, 30);
+  const location = input.location.trim().slice(0, 160);
+  const status: SelectionStatus = input.status === 'final' ? 'final' : 'draft';
+  const entries = sanitizeSelectionEntries(input.entries);
+  const selectedPlayerIds = entries.map((e) => e.playerId);
+
+  await updateDoc(doc(db, 'teamSelections', id), {
+    title,
+    eventType,
+    eventDate,
+    location,
+    targetGroup: normalizeTargetGroup(input.targetGroup),
+    status,
+    notes: input.notes.trim().slice(0, 600),
+    entries,
+    selectedPlayerIds,
+    updatedAt: serverTimestamp(),
+  });
+
+  const prevMap = new Map((previousSelection?.entries || []).map((e) => [e.playerId, e]));
+  const becameFinal = previousSelection?.status !== 'final' && status === 'final';
+  const entriesToNotify = entries.filter((entry) => {
+    const prev = prevMap.get(entry.playerId);
+    if (!prev) return true;
+    if (prev.group !== entry.group) return true;
+    if (becameFinal) return true;
+    return false;
+  });
+
+  await notifySelectedPlayersBatch({
+    title,
+    eventDate,
+    location,
+    status,
+    entriesToNotify,
+  }).catch(() => {});
+}
+
+export async function deleteTeamSelection(id: string): Promise<void> {
+  await deleteDoc(doc(db, 'teamSelections', id));
+}
+
 // ---------- SCHEDULES & SESSION QR ----------
 export async function createSchedule(input: {
   title: string;
@@ -3681,6 +3968,7 @@ export async function exportFirestoreBackup(state: LiveStoreState): Promise<Reco
     gallery: state.gallery,
     schedules: state.schedules,
     programs: state.programs,
+    teamSelections: state.teamSelections,
     attendance: state.attendance,
     evaluations: state.evaluations,
     announcements: state.announcements,
@@ -3696,6 +3984,7 @@ export async function restoreFirestoreBackup(payload: Record<string, unknown>): 
   const galleryList = Array.isArray(payload.gallery) ? payload.gallery : [];
   const schedulesList = Array.isArray(payload.schedules) ? payload.schedules : [];
   const programsList = Array.isArray(payload.programs) ? payload.programs : [];
+  const teamSelectionsList = Array.isArray(payload.teamSelections) ? payload.teamSelections : [];
   const attendanceList = Array.isArray(payload.attendance) ? payload.attendance : [];
   const evaluationsList = Array.isArray(payload.evaluations) ? payload.evaluations : [];
   const announcementsList = Array.isArray(payload.announcements) ? payload.announcements : [];
@@ -3860,6 +4149,31 @@ export async function restoreFirestoreBackup(payload: Record<string, unknown>): 
       createdBy: String(pr.createdBy || 'Pelatih').slice(0, 100),
       source: pr.source === 'ai' ? 'ai' : 'manual',
       targetGroup: normalizeTargetGroup(pr.targetGroup),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  for (const item of teamSelectionsList) {
+    if (!item || typeof item !== 'object') continue;
+    const ts = item as Record<string, unknown>;
+    if (!ts.title) continue;
+    const selId = sanitizeDocId(String(ts.id || makeId('sel')), 'sel');
+    const cleanEntries = sanitizeSelectionEntries(ts.entries);
+    await queueSet(doc(db, 'teamSelections', selId), {
+      id: selId,
+      title: String(ts.title).slice(0, 160),
+      eventType: ['turnamen', 'pertandingan', 'ujicoba'].includes(String(ts.eventType))
+        ? String(ts.eventType)
+        : 'turnamen',
+      eventDate: String(ts.eventDate || '').slice(0, 30),
+      location: String(ts.location || '').slice(0, 160),
+      targetGroup: normalizeTargetGroup(ts.targetGroup),
+      status: ts.status === 'final' ? 'final' : 'draft',
+      notes: String(ts.notes || '').slice(0, 600),
+      entries: cleanEntries,
+      selectedPlayerIds: cleanEntries.map((e) => e.playerId),
+      createdBy: String(ts.createdBy || 'Pelatih').slice(0, 100),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

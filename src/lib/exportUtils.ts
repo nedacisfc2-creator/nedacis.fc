@@ -9,9 +9,10 @@ import type {
   Player,
   PlayerGender,
   SemesterReport,
+  TeamSelection,
   TrainingSchedule,
 } from '../types';
-import { getFutAttributesForPosition } from './futAttributes';
+import { getFutAttributesByGroup, getFutAttributesForPosition } from './futAttributes';
 import { sortCoaches } from './coachOrder';
 
 const PEMBINA_NAME = 'Galih Cipta Setia, S.Pd.';
@@ -354,7 +355,7 @@ export async function downloadPlayerReportPdf(
   doc.setFontSize(10.5);
   doc.text('B. REKAP KEHADIRAN & EVALUASI PERFORMA FUTSAL (FUT)', 14, afterIdentityY);
 
-  const attrMeta = getFutAttributesForPosition(player.position);
+  const attrMeta = getFutAttributesForPosition(player.position, clubSettings);
   const attrColWidth = (182 - (26 + 26 + 22)) / Math.max(1, attrMeta.length);
   const statsColStyles: Record<number, { cellWidth: number }> = {
     0: { cellWidth: 26 },
@@ -756,26 +757,40 @@ export function downloadCollectiveReportExcel(
   );
 }
 
-export function exportPlayersToSpreadsheet(players: Player[], format: 'xlsx' | 'csv'): void {
-  const rows = players.map((p) => ({
-    NISN: p.nisn,
-    'Nama Lengkap': p.name,
-    'Jenis Kelamin': p.gender === 'Putri' ? 'Putri' : 'Putra',
-    Kelas: p.className,
-    Posisi: p.position,
-    'No Punggung': p.jerseyNumber,
-    Status: p.status,
-    OVR: p.ovr,
-    PAC: p.stats.pac,
-    SHO: p.stats.sho,
-    PAS: p.stats.pas,
-    DRI: p.stats.dri,
-    DEF: p.stats.def,
-    PHY: p.stats.phy,
-    Gol: p.goals,
-    Assist: p.assists,
-    Pertandingan: p.matchesPlayed,
-  }));
+export function exportPlayersToSpreadsheet(
+  players: Player[],
+  format: 'xlsx' | 'csv',
+  clubSettings?: ClubSettings
+): void {
+  const outAttrs = getFutAttributesByGroup(false, clubSettings);
+  const gkAttrs = getFutAttributesByGroup(true, clubSettings);
+  const outCodeSet = new Set(outAttrs.map((a) => a.code));
+
+  const rows = players.map((p) => {
+    const isGk = p.position === 'GK';
+    const row: Record<string, string | number> = {
+      NISN: p.nisn,
+      'Nama Lengkap': p.name,
+      'Jenis Kelamin': p.gender === 'Putri' ? 'Putri' : 'Putra',
+      Kelas: p.className,
+      Posisi: p.position,
+      'No Punggung': p.jerseyNumber,
+      Status: p.status,
+      OVR: p.ovr,
+    };
+    outAttrs.forEach((attr) => {
+      row[attr.code] = isGk ? '' : p.stats[attr.key];
+    });
+    gkAttrs.forEach((attr) => {
+      const colName = outCodeSet.has(attr.code) ? `${attr.code} (GK)` : attr.code;
+      row[colName] = isGk ? p.stats[attr.key] : '';
+    });
+    row['Gol'] = p.goals;
+    row['Assist'] = p.assists;
+    row['Pertandingan'] = p.matchesPlayed;
+    row['Clean Sheet'] = p.cleanSheets;
+    return row;
+  });
 
   const ws = XLSX.utils.json_to_sheet(rows);
   const wb = XLSX.utils.book_new();
@@ -820,36 +835,64 @@ export function exportAttendanceToSpreadsheet(
   XLSX.writeFile(wb, `laporan-absensi-futsal-smpn2-ciamis.${format}`, { bookType: format });
 }
 
-export function downloadImportTemplate(format: 'xlsx' | 'csv'): void {
+export function downloadImportTemplate(format: 'xlsx' | 'csv', clubSettings?: ClubSettings): void {
+  const outAttrs = getFutAttributesByGroup(false, clubSettings);
+  const gkAttrs = getFutAttributesByGroup(true, clubSettings);
+  const outCodeSet = new Set(outAttrs.map((a) => a.code));
+
+  const buildSampleRow = (
+    base: Record<string, string | number>,
+    isGk: boolean,
+    values: [number, number, number, number, number, number]
+  ) => {
+    const row: Record<string, string | number> = { ...base };
+    outAttrs.forEach((attr, idx) => {
+      row[attr.code] = isGk ? '' : values[idx];
+    });
+    gkAttrs.forEach((attr, idx) => {
+      const colName = outCodeSet.has(attr.code) ? `${attr.code} (GK)` : attr.code;
+      row[colName] = isGk ? values[idx] : '';
+    });
+    return row;
+  };
+
   const sample = [
-    {
-      NISN: '0091234098',
-      'Nama Lengkap': 'Contoh Siswa Putra',
-      'Jenis Kelamin': 'Putra',
-      Kelas: 'VIII-A',
-      Posisi: 'FLK',
-      'No Punggung': 15,
-      PAC: 74,
-      SHO: 70,
-      PAS: 72,
-      DRI: 75,
-      DEF: 62,
-      PHY: 71,
-    },
-    {
-      NISN: '0091234099',
-      'Nama Lengkap': 'Contoh Siswi Putri',
-      'Jenis Kelamin': 'Putri',
-      Kelas: 'VIII-B',
-      Posisi: 'PIV',
-      'No Punggung': 16,
-      PAC: 73,
-      SHO: 74,
-      PAS: 71,
-      DRI: 76,
-      DEF: 60,
-      PHY: 69,
-    },
+    buildSampleRow(
+      {
+        NISN: '0091234098',
+        'Nama Lengkap': 'Contoh Siswa Putra (Outfield)',
+        'Jenis Kelamin': 'Putra',
+        Kelas: 'VIII-A',
+        Posisi: 'FLK',
+        'No Punggung': 15,
+      },
+      false,
+      [74, 70, 72, 75, 62, 71]
+    ),
+    buildSampleRow(
+      {
+        NISN: '0091234099',
+        'Nama Lengkap': 'Contoh Siswi Putri (Outfield)',
+        'Jenis Kelamin': 'Putri',
+        Kelas: 'VIII-B',
+        Posisi: 'PIV',
+        'No Punggung': 16,
+      },
+      false,
+      [73, 74, 71, 76, 60, 69]
+    ),
+    buildSampleRow(
+      {
+        NISN: '0091234100',
+        'Nama Lengkap': 'Contoh Kiper (GK)',
+        'Jenis Kelamin': 'Putra',
+        Kelas: 'VIII-C',
+        Posisi: 'GK',
+        'No Punggung': 1,
+      },
+      true,
+      [76, 78, 72, 80, 68, 75]
+    ),
   ];
   const ws = XLSX.utils.json_to_sheet(sample);
   const wb = XLSX.utils.book_new();
@@ -876,17 +919,25 @@ export interface ParsedImportRow {
   phy: number;
 }
 
-export async function parsePlayersSpreadsheet(file: File): Promise<ParsedImportRow[]> {
+export async function parsePlayersSpreadsheet(
+  file: File,
+  clubSettings?: ClubSettings
+): Promise<ParsedImportRow[]> {
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array' });
   const firstSheet = wb.Sheets[wb.SheetNames[0]];
   const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
 
+  const outAttrs = getFutAttributesByGroup(false, clubSettings);
+  const gkAttrs = getFutAttributesByGroup(true, clubSettings);
+  const normKey = (v: string) => v.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
   const pick = (obj: Record<string, unknown>, keys: string[]): string => {
     for (const k of Object.keys(obj)) {
-      const normalized = k.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const normalized = normKey(k);
       if (keys.includes(normalized)) {
-        return String(obj[k] ?? '').trim();
+        const val = String(obj[k] ?? '').trim();
+        if (val !== '') return val;
       }
     }
     return '';
@@ -900,6 +951,8 @@ export async function parsePlayersSpreadsheet(file: File): Promise<ParsedImportR
       const gender = normalizePlayerGender(genderRaw || 'Putra');
       const className = pick(r, ['kelas', 'class', 'classname']) || 'VII-A';
       const position = (pick(r, ['posisi', 'position', 'pos']) || 'FLK').toUpperCase();
+      const posNormalized = ['GK', 'ANC', 'FLK', 'PIV'].includes(position) ? position : 'FLK';
+      const isGk = posNormalized === 'GK';
       const jersey = Number(pick(r, ['nopunggung', 'jersey', 'jerseynumber', 'nomor']) || 10 + idx);
       const statusRaw = pick(r, ['status', 'keaktifan', 'statuspemain']).toLowerCase();
       const status: Player['status'] = (['aktif', 'cedera', 'nonaktif'].includes(statusRaw)
@@ -908,12 +961,44 @@ export async function parsePlayersSpreadsheet(file: File): Promise<ParsedImportR
       const goalsRaw = pick(r, ['gol', 'goals']);
       const assistsRaw = pick(r, ['assist', 'assists']);
       const matchesRaw = pick(r, ['pertandingan', 'matches', 'matchesplayed']);
-      const pac = Number(pick(r, ['pac', 'kecepatan', 'pace']) || 70);
-      const sho = Number(pick(r, ['sho', 'tembakan', 'shooting']) || 68);
-      const pas = Number(pick(r, ['pas', 'umpan', 'passing']) || 70);
-      const dri = Number(pick(r, ['dri', 'dribbling', 'dribel']) || 70);
-      const def = Number(pick(r, ['def', 'bertahan', 'defense']) || 65);
-      const phy = Number(pick(r, ['phy', 'fisik', 'physical']) || 70);
+
+      const parseStat = (
+        slotIdx: number,
+        gkDefaults: string[],
+        outDefaults: string[],
+        fallback: number
+      ): number => {
+        const customGk = gkAttrs[slotIdx];
+        const customOut = outAttrs[slotIdx];
+        const gkKeys = Array.from(
+          new Set([
+            ...gkDefaults,
+            normKey(`${customGk.code}gk`),
+            normKey(customGk.code),
+            normKey(customGk.name),
+          ].filter(Boolean))
+        );
+        const outKeys = Array.from(
+          new Set([
+            ...outDefaults,
+            normKey(customOut.code),
+            normKey(customOut.name),
+          ].filter(Boolean))
+        );
+        const raw = isGk
+          ? pick(r, gkKeys) || pick(r, outKeys)
+          : pick(r, outKeys) || pick(r, gkKeys);
+        if (!raw) return fallback;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : fallback;
+      };
+
+      const pac = parseStat(0, ['div', 'diving'], ['pac', 'kecepatan', 'pace'], isGk ? 75 : 70);
+      const sho = parseStat(1, ['han', 'handling'], ['sho', 'tembakan', 'shooting'], isGk ? 76 : 68);
+      const pas = parseStat(2, ['kic', 'kicking'], ['pas', 'umpan', 'passing'], isGk ? 72 : 70);
+      const dri = parseStat(3, ['ref', 'reflexes', 'reflex'], ['dri', 'dribbling', 'dribel'], isGk ? 78 : 70);
+      const def = parseStat(4, ['spd', 'speed'], ['def', 'bertahan', 'defense'], isGk ? 66 : 65);
+      const phy = parseStat(5, ['pos', 'positioning'], ['phy', 'fisik', 'physical'], isGk ? 76 : 70);
 
       const parseOptCount = (raw: string): number | undefined => {
         if (!raw) return undefined;
@@ -926,19 +1011,246 @@ export async function parsePlayersSpreadsheet(file: File): Promise<ParsedImportR
         name,
         gender,
         className,
-        position: ['GK', 'ANC', 'FLK', 'PIV'].includes(position) ? position : 'FLK',
+        position: posNormalized,
         jerseyNumber: Number.isNaN(jersey) ? 10 : jersey,
         status,
         goals: parseOptCount(goalsRaw),
         assists: parseOptCount(assistsRaw),
         matchesPlayed: parseOptCount(matchesRaw),
-        pac: Number.isNaN(pac) ? 70 : pac,
-        sho: Number.isNaN(sho) ? 68 : sho,
-        pas: Number.isNaN(pas) ? 70 : pas,
-        dri: Number.isNaN(dri) ? 70 : dri,
-        def: Number.isNaN(def) ? 65 : def,
-        phy: Number.isNaN(phy) ? 70 : phy,
+        pac,
+        sho,
+        pas,
+        dri,
+        def,
+        phy,
       };
     })
     .filter((row) => row.nisn.length > 0 && row.name.length > 0);
+}
+
+export async function downloadTeamSelectionPdf(
+  selection: TeamSelection,
+  players: Player[],
+  coaches?: Coach[],
+  clubSettings?: ClubSettings
+): Promise<void> {
+  const schoolRaw = clubSettings?.schoolName || 'SMP Negeri 2 Ciamis';
+  const teamRaw = clubSettings?.teamName || 'Nedacis Futsal';
+  const schoolUpper = schoolRaw.toUpperCase();
+  const teamUpper = teamRaw.toUpperCase();
+  const addressLine = clubSettings?.schoolAddress || 'Kabupaten Ciamis, Jawa Barat';
+  const logoPng = await loadLogoPngDataUrl(clubSettings?.logoUrl);
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const textStartX = logoPng ? 41 : 14;
+  const headerMaxWidth = 210 - textStartX - 14;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  const schoolLines: string[] = doc.splitTextToSize(schoolUpper, headerMaxWidth).slice(0, 2);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  const titleLines: string[] = doc
+    .splitTextToSize(`DAFTAR SELEKSI & PENGELOMPOKAN SKUAD — ${teamUpper}`, headerMaxWidth)
+    .slice(0, 2);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  const addressLines: string[] = doc.splitTextToSize(addressLine, headerMaxWidth).slice(0, 2);
+
+  const schoolY = 12;
+  const titleY = schoolY + (schoolLines.length - 1) * 5.2 + 5.8;
+  const addressY = titleY + (titleLines.length - 1) * 3.8 + 4.8;
+  const bannerHeight = Math.max(35, addressY + (addressLines.length - 1) * 3.2 + 5.5);
+
+  doc.setFillColor(15, 23, 42);
+  doc.rect(0, 0, 210, bannerHeight, 'F');
+  doc.setFillColor(16, 185, 129);
+  doc.rect(0, bannerHeight, 210, 1.8, 'F');
+
+  if (logoPng) {
+    const logoSize = 21;
+    const logoY = (bannerHeight - logoSize) / 2;
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(16, 185, 129);
+    doc.setLineWidth(0.4);
+    doc.roundedRect(14, logoY, logoSize, logoSize, 3, 3, 'FD');
+    doc.addImage(logoPng, 'PNG', 15.2, logoY + 1.2, logoSize - 2.4, logoSize - 2.4);
+  }
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  schoolLines.forEach((line, idx) => doc.text(line, textStartX, schoolY + idx * 5.2));
+
+  doc.setTextColor(167, 243, 208);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  titleLines.forEach((line, idx) => doc.text(line, textStartX, titleY + idx * 3.8));
+
+  doc.setTextColor(203, 213, 225);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  addressLines.forEach((line, idx) => doc.text(line, textStartX, addressY + idx * 3.2));
+
+  const eventTypeLabel =
+    selection.eventType === 'turnamen'
+      ? 'Turnamen / Kejuaraan'
+      : selection.eventType === 'pertandingan'
+        ? 'Pertandingan Resmi'
+        : 'Uji Coba / Sparring';
+
+  const groupScopeLabel =
+    selection.targetGroup === 'putra'
+      ? 'Tim Putra'
+      : selection.targetGroup === 'putri'
+        ? 'Tim Putri'
+        : selection.targetGroup === 'gk'
+          ? 'Penjaga Gawang (GK)'
+          : 'Semua Tim (Putra & Putri)';
+
+  const metaY = bannerHeight + 8;
+  autoTable(doc, {
+    startY: metaY,
+    margin: { left: 14, right: 14 },
+    tableWidth: 182,
+    theme: 'grid',
+    styles: {
+      fontSize: 9,
+      cellPadding: 2.3,
+      textColor: [30, 41, 59],
+      lineColor: [203, 213, 225],
+      lineWidth: 0.25,
+    },
+    columnStyles: {
+      0: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 44 },
+      1: { cellWidth: 138 },
+    },
+    body: [
+      ['Nama Agenda / Turnamen', selection.title],
+      ['Jenis & Kategori', `${eventTypeLabel} · ${groupScopeLabel}`],
+      ['Tanggal & Lokasi', `${selection.eventDate || '-'} · ${selection.location || '-'}`],
+      ['Status Skuad', selection.status === 'final' ? 'FINAL (Skuad Resmi)' : 'DRAFT SELEKSI'],
+      ...(selection.notes ? [['Catatan Pelatih', selection.notes]] : []),
+    ],
+  });
+
+  let cursorY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7;
+  const playerMap = new Map(players.map((p) => [p.id, p]));
+
+  const sections: Array<{ key: 'inti' | 'cadangan' | 'standby'; heading: string; headBg: [number, number, number] }> = [
+    { key: 'inti', heading: '1. SKUAD INTI / LINEUP UTAMA', headBg: [6, 95, 70] },
+    { key: 'cadangan', heading: '2. PEMAIN CADANGAN (ROTASI)', headBg: [15, 23, 42] },
+    { key: 'standby', heading: '3. DAFTAR TUNGGU / STANDBY', headBg: [71, 85, 105] },
+  ];
+
+  sections.forEach((sec) => {
+    const items = selection.entries.filter((e) => e.group === sec.key);
+    if (items.length === 0) return;
+
+    if (cursorY > 245) {
+      doc.addPage();
+      cursorY = 18;
+    }
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text(`${sec.heading} (${items.length} Pemain)`, 14, cursorY);
+
+    const rows = items.map((entry, idx) => {
+      const p = playerMap.get(entry.playerId);
+      if (!p) {
+        return [String(idx + 1), entry.playerId, '-', '-', '-', '-', entry.roleNote || '-'];
+      }
+      return [
+        String(idx + 1),
+        p.name,
+        p.className,
+        `#${p.jerseyNumber}`,
+        p.position,
+        String(p.ovr),
+        entry.roleNote || (p.status !== 'aktif' ? p.status.toUpperCase() : '-'),
+      ];
+    });
+
+    autoTable(doc, {
+      startY: cursorY + 2.5,
+      margin: { left: 14, right: 14 },
+      tableWidth: 182,
+      theme: 'grid',
+      headStyles: {
+        fillColor: sec.headBg,
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 8.5,
+        cellPadding: 2.2,
+      },
+      styles: {
+        fontSize: 8.5,
+        cellPadding: 2.2,
+        textColor: [15, 23, 42],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.25,
+      },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 56 },
+        2: { cellWidth: 22, halign: 'center' },
+        3: { cellWidth: 16, halign: 'center' },
+        4: { cellWidth: 18, halign: 'center' },
+        5: { cellWidth: 14, halign: 'center', fontStyle: 'bold' },
+        6: { cellWidth: 46 },
+      },
+      head: [['No', 'Nama Pemain', 'Kelas', 'No. P', 'Pos', 'OVR', 'Peran / Catatan']],
+      body: rows,
+    });
+
+    cursorY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7;
+  });
+
+  if (cursorY > 230) {
+    doc.addPage();
+    cursorY = 24;
+  } else {
+    cursorY += 4;
+  }
+
+  const pembina = resolvePembinaMeta(clubSettings);
+  const coachTeam = selection.targetGroup === 'putri' ? 'putri' : 'putra';
+  const matchedCoach = findTeamCoachFromBiodata(coachTeam, coaches);
+  const coachName = matchedCoach?.name?.trim() || selection.createdBy || 'Pelatih Ekstrakurikuler';
+  const coachTitle =
+    selection.targetGroup === 'putri'
+      ? 'Pelatih Tim Putri'
+      : selection.targetGroup === 'gk'
+        ? 'Pelatih Penjaga Gawang'
+        : 'Pelatih Tim Putra';
+  const dateLabel = new Date().toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.text('Mengetahui,', 20, cursorY);
+  doc.text(pembina.title, 20, cursorY + 5);
+  doc.setFont('helvetica', 'bold');
+  doc.text(pembina.name, 20, cursorY + 23);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.text(pembina.nip, 20, cursorY + 28);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.text(`Ciamis, ${dateLabel}`, 124, cursorY);
+  doc.text(coachTitle, 124, cursorY + 5);
+  doc.setFont('helvetica', 'bold');
+  doc.text(coachName, 124, cursorY + 23);
+
+  const safeSlug = selection.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'skuad';
+  doc.save(`seleksi-tim-${safeSlug}.pdf`);
 }

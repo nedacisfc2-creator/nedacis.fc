@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Images,
   KeyRound,
   LogOut,
@@ -61,12 +63,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
   // Student & Coach inputs
   const [nisn, setNisn] = useState('');
   const [coachCode, setCoachCode] = useState('');
+  const [showCoachCode, setShowCoachCode] = useState(false);
 
   // Admin Google + Passcode state
   const [googleAdminAuthorized, setGoogleAdminAuthorized] = useState<boolean>(Boolean(pendingAdmin));
   const [adminMode, setAdminMode] = useState<AdminPasscodeMode | null>(null);
   const [adminCode, setAdminCode] = useState('');
   const [adminConfirmCode, setAdminConfirmCode] = useState('');
+  const [showAdminCode, setShowAdminCode] = useState(false);
+  const [showAdminConfirmCode, setShowAdminConfirmCode] = useState(false);
   const [checkingAdminState, setCheckingAdminState] = useState(false);
 
   const [loading, setLoading] = useState(false);
@@ -388,6 +393,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   onClick={() => {
                     setLoginRole('player');
                     setError(null);
+                    setShowCoachCode(false);
+                    setShowAdminCode(false);
+                    setShowAdminConfirmCode(false);
                   }}
                   className={`min-h-[42px] px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                     loginRole === 'player'
@@ -403,6 +411,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   onClick={() => {
                     setLoginRole('coach');
                     setError(null);
+                    setShowAdminCode(false);
+                    setShowAdminConfirmCode(false);
                   }}
                   className={`min-h-[42px] px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                     loginRole === 'coach'
@@ -418,6 +428,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   onClick={() => {
                     setLoginRole('admin');
                     setError(null);
+                    setShowCoachCode(false);
                   }}
                   className={`min-h-[42px] px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                     loginRole === 'admin'
@@ -476,16 +487,25 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       Kode Akses Pelatih
                     </label>
                     <div className="relative">
-                      <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         id="coach-code-input"
-                        type="password"
+                        type={showCoachCode ? 'text' : 'password'}
                         required
                         value={coachCode}
                         onChange={(e) => setCoachCode(e.target.value)}
                         placeholder="Masukkan kode akses pelatih dari Admin"
-                        className="w-full min-h-[48px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-slate-900 font-mono text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        className="w-full min-h-[48px] pl-10 pr-12 py-2.5 rounded-xl border border-slate-300 text-slate-900 font-mono text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
                       />
+                      <button
+                        type="button"
+                        onClick={() => setShowCoachCode((v) => !v)}
+                        aria-label={showCoachCode ? 'Sembunyikan kode akses pelatih' : 'Lihat kode akses pelatih'}
+                        title={showCoachCode ? 'Sembunyikan kode' : 'Lihat kode'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                      >
+                        {showCoachCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
                     </div>
                   </div>
                   <button
@@ -593,31 +613,56 @@ export const LoginView: React.FC<LoginViewProps> = ({
                                   Buat Kode Akses Admin (min. 6 karakter)
                                 </label>
                                 <div className="relative">
-                                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                                   <input
                                     id="admin-new-code"
-                                    type="password"
+                                    type={showAdminCode ? 'text' : 'password'}
                                     required
                                     value={adminCode}
                                     onChange={(e) => setAdminCode(e.target.value)}
                                     placeholder="Buat kode akses rahasia Admin"
-                                    className="w-full min-h-[48px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-slate-900 font-mono text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                                    className="w-full min-h-[48px] pl-10 pr-12 py-2.5 rounded-xl border border-slate-300 text-slate-900 font-mono text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
                                   />
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowAdminCode((v) => !v)}
+                                    aria-label={showAdminCode ? 'Sembunyikan kode akses Admin' : 'Lihat kode akses Admin'}
+                                    title={showAdminCode ? 'Sembunyikan kode' : 'Lihat kode'}
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                                  >
+                                    {showAdminCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                  </button>
                                 </div>
                               </div>
                               <div>
                                 <label htmlFor="admin-confirm-code" className="block text-sm font-semibold text-slate-800 mb-1.5">
                                   Konfirmasi Kode Akses Admin
                                 </label>
-                                <input
-                                  id="admin-confirm-code"
-                                  type="password"
-                                  required
-                                  value={adminConfirmCode}
-                                  onChange={(e) => setAdminConfirmCode(e.target.value)}
-                                  placeholder="Ulangi kode akses Admin"
-                                  className="w-full min-h-[48px] px-4 py-2.5 rounded-xl border border-slate-300 text-slate-900 font-mono text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                                />
+                                <div className="relative">
+                                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                  <input
+                                    id="admin-confirm-code"
+                                    type={showAdminConfirmCode ? 'text' : 'password'}
+                                    required
+                                    value={adminConfirmCode}
+                                    onChange={(e) => setAdminConfirmCode(e.target.value)}
+                                    placeholder="Ulangi kode akses Admin"
+                                    className="w-full min-h-[48px] pl-10 pr-12 py-2.5 rounded-xl border border-slate-300 text-slate-900 font-mono text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowAdminConfirmCode((v) => !v)}
+                                    aria-label={
+                                      showAdminConfirmCode
+                                        ? 'Sembunyikan konfirmasi kode akses Admin'
+                                        : 'Lihat konfirmasi kode akses Admin'
+                                    }
+                                    title={showAdminConfirmCode ? 'Sembunyikan kode' : 'Lihat kode'}
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                                  >
+                                    {showAdminConfirmCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                  </button>
+                                </div>
                               </div>
                             </>
                           ) : (
@@ -626,16 +671,25 @@ export const LoginView: React.FC<LoginViewProps> = ({
                                 Kode Akses Admin
                               </label>
                               <div className="relative">
-                                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <input
                                   id="admin-code-input"
-                                  type="password"
+                                  type={showAdminCode ? 'text' : 'password'}
                                   required
                                   value={adminCode}
                                   onChange={(e) => setAdminCode(e.target.value)}
                                   placeholder="Masukkan kode akses Admin"
-                                  className="w-full min-h-[48px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-slate-900 font-mono text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                                  className="w-full min-h-[48px] pl-10 pr-12 py-2.5 rounded-xl border border-slate-300 text-slate-900 font-mono text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
                                 />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAdminCode((v) => !v)}
+                                  aria-label={showAdminCode ? 'Sembunyikan kode akses Admin' : 'Lihat kode akses Admin'}
+                                  title={showAdminCode ? 'Sembunyikan kode' : 'Lihat kode'}
+                                  className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                                >
+                                  {showAdminCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                </button>
                               </div>
                             </div>
                           )}

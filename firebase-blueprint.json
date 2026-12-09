@@ -65,6 +65,8 @@
         "currentSemester": { "type": "string", "maxLength": 40 },
         "accentTheme": { "type": "string", "enum": ["emerald", "gold", "crimson"] },
         "playerCount": { "type": "number" },
+        "futOutfieldAttributes": { "type": "array" },
+        "futGkAttributes": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["schoolName", "teamName", "tagline", "currentSemester", "accentTheme"]
@@ -314,13 +316,34 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "targetRole": { "type": "string", "enum": ["all", "player", "coach", "admin"] },
         "targetPlayerId": { "type": "string", "maxLength": 128 },
-        "type": { "type": "string", "enum": ["jadwal", "absensi", "fut_update", "pengumuman", "raport"] },
+        "type": { "type": "string", "enum": ["jadwal", "absensi", "fut_update", "pengumuman", "raport", "seleksi"] },
         "title": { "type": "string", "maxLength": 160 },
         "message": { "type": "string", "maxLength": 600 },
         "readBy": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "targetRole", "type", "title", "message", "readBy", "createdAt"]
+    },
+    "TeamSelection": {
+      "title": "TeamSelection",
+      "description": "Match or tournament squad selection and player grouping created by admin or coaches.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "eventType": { "type": "string", "enum": ["turnamen", "pertandingan", "ujicoba"] },
+        "eventDate": { "type": "string", "maxLength": 30 },
+        "location": { "type": "string", "maxLength": 160 },
+        "targetGroup": { "type": "string", "enum": ["all", "putra", "putri", "gk"] },
+        "status": { "type": "string", "enum": ["draft", "final"] },
+        "notes": { "type": "string", "maxLength": 600 },
+        "entries": { "type": "array" },
+        "selectedPlayerIds": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "eventType", "eventDate", "location", "targetGroup", "status", "notes", "entries", "createdBy", "createdAt", "updatedAt"]
     },
     "AppMeta": {
       "title": "AppMeta",
@@ -385,6 +408,10 @@
     "/trainingPrograms/{programId}": {
       "schema": { "$ref": "#/entities/TrainingProgram" },
       "description": "Structured futsal training programs."
+    },
+    "/teamSelections/{selectionId}": {
+      "schema": { "$ref": "#/entities/TeamSelection" },
+      "description": "Match and tournament team squad selections."
     },
     "/attendance/{attId}": {
       "schema": { "$ref": "#/entities/AttendanceRecord" },

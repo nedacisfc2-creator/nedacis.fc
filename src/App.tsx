@@ -5,6 +5,7 @@ import {
   Bell,
   CalendarDays,
   CheckCheck,
+  ClipboardList,
   Dumbbell,
   Images,
   LayoutDashboard,
@@ -41,7 +42,7 @@ const STAFF_TAB_STORAGE_KEY = 'nedacis_staff_tab';
 const PLAYER_TAB_STORAGE_KEY = 'nedacis_player_tab';
 
 const VALID_PLAYER_TABS: PlayerTab[] = ['home', 'attendance', 'schedule', 'report', 'gallery', 'coaches'];
-const VALID_STAFF_TABS: StaffTab[] = ['overview', 'programs', 'fut', 'attendance', 'schedule', 'report', 'idcard', 'gallery', 'coaches', 'admin'];
+const VALID_STAFF_TABS: StaffTab[] = ['overview', 'programs', 'selection', 'fut', 'attendance', 'schedule', 'report', 'idcard', 'gallery', 'coaches', 'admin'];
 
 function readStoredTab<T extends string>(key: string, valid: readonly T[], fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -336,6 +337,7 @@ function AppShell() {
     gallery,
     schedules,
     programs,
+    teamSelections,
     attendance,
     evaluations,
     announcements,
@@ -376,6 +378,7 @@ function AppShell() {
   const staffNavItems: Array<{ id: StaffTab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Beranda', icon: <LayoutDashboard className="w-5 h-5" /> },
     { id: 'programs', label: 'Program', icon: <Dumbbell className="w-5 h-5" /> },
+    { id: 'selection', label: 'Seleksi Tim', icon: <ClipboardList className="w-5 h-5" /> },
     { id: 'fut', label: 'Nilai FUT', icon: <Sliders className="w-5 h-5" /> },
     { id: 'attendance', label: 'Absensi', icon: <QrCode className="w-5 h-5" /> },
     { id: 'schedule', label: isAsisten ? 'Jadwal & Info' : 'Jadwal', icon: <CalendarDays className="w-5 h-5" /> },
@@ -398,6 +401,7 @@ function AppShell() {
   ];
 
   const mobileStaffSecondary: Array<{ id: StaffTab; label: string; icon: React.ReactNode }> = [
+    { id: 'selection', label: 'Seleksi Tim (Turnamen)', icon: <ClipboardList className="w-5 h-5" /> },
     { id: 'fut', label: 'Analisis & Nilai FUT', icon: <Sliders className="w-5 h-5" /> },
     ...(allowReport
       ? [{ id: 'report' as StaffTab, label: 'Raport Pendidikan & PDF', icon: <Award className="w-5 h-5" /> }]
@@ -552,6 +556,7 @@ function AppShell() {
                 coaches={coaches}
                 gallery={gallery}
                 schedules={schedules}
+                teamSelections={teamSelections}
                 attendance={attendance}
                 evaluations={evaluations}
                 announcements={announcements}
@@ -582,6 +587,7 @@ function AppShell() {
               gallery={gallery}
               schedules={schedules}
               programs={programs}
+              teamSelections={teamSelections}
               attendance={attendance}
               evaluations={evaluations}
               announcements={announcements}

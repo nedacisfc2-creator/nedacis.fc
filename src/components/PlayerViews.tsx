@@ -24,8 +24,11 @@ import type {
   FutsalPosition,
   GalleryItem,
   Player,
+  SelectedPlayerEntry,
+  SelectionSquadGroup,
   SemesterReport,
   SkillEvaluation,
+  TeamSelection,
   TrainingSchedule,
 } from '../types';
 import { FutCard } from './FutCard';
@@ -33,6 +36,7 @@ import { AttendanceAnalyticsCard, FutRadarChart, OvrTrendChart } from './Perform
 import { QrCameraScanner, QrDisplay } from './QrComponents';
 import { CoachBiodataView, GalleryView } from './ShowcaseViews';
 import { downloadPlayerReportPdf, positionLabel } from '../lib/exportUtils';
+import { getFutAttributesForPosition } from '../lib/futAttributes';
 import {
   scanSessionAttendance,
   updateOwnPlayerAvatar,
@@ -53,6 +57,7 @@ interface PlayerViewsProps {
   coaches: Coach[];
   gallery: GalleryItem[];
   schedules: TrainingSchedule[];
+  teamSelections: TeamSelection[];
   attendance: AttendanceRecord[];
   evaluations: SkillEvaluation[];
   announcements: Announcement[];
@@ -62,6 +67,12 @@ interface PlayerViewsProps {
   onFeedback: (msg: string, isError?: boolean) => void;
 }
 
+const SELECTION_GROUP_LABELS: Record<SelectionSquadGroup, string> = {
+  inti: 'Skuad Inti (Lineup Utama)',
+  cadangan: 'Pemain Cadangan (Rotasi)',
+  standby: 'Daftar Tunggu / Standby',
+};
+
 export const PlayerViews: React.FC<PlayerViewsProps> = ({
   tab,
   onChangeTab,
@@ -70,6 +81,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
   coaches,
   gallery,
   schedules,
+  teamSelections,
   attendance,
   evaluations,
   announcements,
@@ -139,6 +151,115 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
     : undefined;
 
   const myReport = reports.find((r) => r.playerId === player.id && r.semester === currentSemester && r.status === 'final');
+
+  const mySelections = useMemo(() => {
+    return teamSelections
+      .map((sel) => {
+        const entry = sel.entries.find((e) => e.playerId === player.id);
+        return entry ? { selection: sel, entry } : null;
+      })
+      .filter((item): item is { selection: TeamSelection; entry: SelectedPlayerEntry } => Boolean(item));
+  }, [teamSelections, player.id]);
+
+  const renderSelectionNoticeCard = () => {
+    if (mySelections.length === 0) return null;
+    return (
+      <section className="bg-white border border-emerald-300 rounded-2xl overflow-hidden">
+        <div className="bg-emerald-900 text-white px-5 py-3.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Trophy className="w-5 h-5 text-amber-300 shrink-0" />
+            <div className="min-w-0">
+              <h2 className="font-display font-bold text-sm sm:text-base truncate">
+                Keterangan Terpilih Tim Seleksi
+              </h2>
+              <p className="text-[11px] text-emerald-100">
+                Anda masuk dalam daftar pemain pilihan pelatih/admin untuk agenda berikut
+              </p>
+            </div>
+          </div>
+          <span className="font-mono text-xs font-bold text-amber-300 tabular-nums shrink-0">
+            {mySelections.length} Agenda
+          </span>
+        </div>
+
+        <div className="divide-y divide-slate-200">
+          {mySelections.map(({ selection, entry }) => {
+            const eventKindLabel =
+              selection.eventType === 'turnamen'
+                ? 'Turnamen'
+                : selection.eventType === 'pertandingan'
+                  ? 'Pertandingan Resmi'
+                  : 'Uji Coba';
+            const groupText = SELECTION_GROUP_LABELS[entry.group] || 'Pemain Cadangan';
+            return (
+              <div key={selection.id} className="p-4 sm:px-5 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wider">
+                      <span className={selection.status === 'final' ? 'text-emerald-700' : 'text-amber-700'}>
+                        {selection.status === 'final' ? 'SKUAD RESMI (FINAL)' : 'KANDIDAT SELEKSI (DRAFT)'}
+                      </span>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-slate-600">{eventKindLabel}</span>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-slate-600">{scheduleTargetLabel(selection.targetGroup)}</span>
+                    </div>
+                    <h3 className="font-display font-bold text-base text-slate-900 mt-0.5">
+                      {selection.title}
+                    </h3>
+                  </div>
+
+                  <div className="shrink-0 text-left sm:text-right">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      Kelompok Skuad Anda
+                    </div>
+                    <div
+                      className={`font-display font-bold text-sm ${
+                        entry.group === 'inti'
+                          ? 'text-emerald-700'
+                          : entry.group === 'cadangan'
+                            ? 'text-slate-900'
+                            : 'text-slate-600'
+                      }`}
+                    >
+                      {groupText}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                  <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                    <Clock className="w-3.5 h-3.5 text-slate-400" />
+                    {selection.eventDate || '-'}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                    {selection.location || '-'}
+                  </span>
+                  <span>Ditetapkan oleh: {selection.createdBy}</span>
+                </div>
+
+                {(entry.roleNote || selection.notes) && (
+                  <div className="pt-2 border-t border-slate-100 text-xs text-slate-700 space-y-1">
+                    {entry.roleNote && (
+                      <div>
+                        <span className="font-semibold text-slate-900">Peran / Tugas:</span> {entry.roleNote}
+                      </div>
+                    )}
+                    {selection.notes && (
+                      <div>
+                        <span className="font-semibold text-slate-900">Catatan Pelatih:</span> {selection.notes}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
 
   const handleScanSession = async (rawCode: string) => {
     if (scanSubmitting) return;
@@ -335,6 +456,9 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
           </div>
         )}
 
+        {/* Team Selection Notice Card */}
+        {renderSelectionNoticeCard()}
+
         {/* Unified Single-Screen Performance & FUT Card Dashboard */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* FUT Card Column */}
@@ -396,7 +520,11 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
               </select>
               {player.position === 'GK' && (
                 <p className="text-[10px] text-amber-300 mt-1.5">
-                  Mode Kiper aktif: atribut FUT menampilkan DIV, HAN, KIC, REF, SPD, POS.
+                  Mode Kiper aktif: atribut FUT menampilkan{' '}
+                  {getFutAttributesForPosition('GK', clubSettings)
+                    .map((a) => a.code)
+                    .join(', ')}
+                  .
                 </p>
               )}
             </div>
@@ -535,6 +663,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
                 <FutRadarChart
                   stats={player.stats}
                   position={player.position}
+                  clubSettings={clubSettings}
                   compareStats={squadCompare.stats}
                   compareLabel={squadCompare.label}
                 />
@@ -729,7 +858,9 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
 
   if (tab === 'schedule') {
     return (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="space-y-6">
+        {renderSelectionNoticeCard()}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 space-y-4">
           <h2 className="font-display font-bold text-xl text-slate-900">Jadwal Latihan & Pertandingan</h2>
           {schedules.map((s) => (
@@ -793,6 +924,7 @@ export const PlayerViews: React.FC<PlayerViewsProps> = ({
               <div className="text-xs text-slate-400 mt-3">Oleh {a.authorName}</div>
             </div>
           ))}
+        </div>
         </div>
       </div>
     );

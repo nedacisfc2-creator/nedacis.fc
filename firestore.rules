@@ -114,13 +114,35 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidFutAttrItem(item, expectedKey) {
+      return item is map
+        && item.keys().hasAll(['key', 'code', 'name', 'shortDesc'])
+        && item.keys().hasOnly(['key', 'code', 'name', 'shortDesc'])
+        && item.key == expectedKey
+        && item.code is string && item.code.size() >= 1 && item.code.size() <= 8
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 40
+        && item.shortDesc is string && item.shortDesc.size() <= 100;
+    }
+
+    function isValidFutAttrConfigList(arr) {
+      return arr is list
+        && arr.size() == 6
+        && isValidFutAttrItem(arr[0], 'pac')
+        && isValidFutAttrItem(arr[1], 'sho')
+        && isValidFutAttrItem(arr[2], 'pas')
+        && isValidFutAttrItem(arr[3], 'dri')
+        && isValidFutAttrItem(arr[4], 'def')
+        && isValidFutAttrItem(arr[5], 'phy');
+    }
+
     function isValidClubSettings(data) {
       return data.keys().hasAll(['schoolName', 'teamName', 'tagline', 'currentSemester', 'accentTheme', 'updatedAt'])
         && data.keys().hasOnly([
           'schoolName', 'teamName', 'tagline', 'schoolAddress', 'advisorName',
           'advisorNip', 'advisorTitle', 'advisorPhotoUrl', 'advisorBio', 'advisorHistory',
           'headCoachTitle', 'logoUrl', 'heroImageUrl', 'instagram', 'tiktok',
-          'youtube', 'whatsapp', 'currentSemester', 'accentTheme', 'playerCount', 'updatedAt'
+          'youtube', 'whatsapp', 'currentSemester', 'accentTheme', 'playerCount',
+          'futOutfieldAttributes', 'futGkAttributes', 'updatedAt'
         ])
         && data.schoolName is string && data.schoolName.size() <= 120
         && data.teamName is string && data.teamName.size() <= 80
@@ -142,6 +164,8 @@ service cloud.firestore {
         && data.currentSemester is string && data.currentSemester.size() <= 40
         && data.accentTheme in ['emerald', 'gold', 'crimson']
         && (!('playerCount' in data) || (data.playerCount is number && data.playerCount >= 0 && data.playerCount <= 5000))
+        && (!('futOutfieldAttributes' in data) || isValidFutAttrConfigList(data.futOutfieldAttributes))
+        && (!('futGkAttributes' in data) || isValidFutAttrConfigList(data.futGkAttributes))
         && data.updatedAt is timestamp;
     }
 
@@ -400,13 +424,48 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTeamSelectionEntry(item) {
+      return item is map
+        && item.keys().hasAll(['playerId', 'group'])
+        && item.keys().hasOnly(['playerId', 'group', 'roleNote'])
+        && isValidId(item.playerId)
+        && item.group in ['inti', 'cadangan', 'standby']
+        && (!('roleNote' in item) || (item.roleNote is string && item.roleNote.size() <= 80));
+    }
+
+    function isValidTeamSelection(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'eventType', 'eventDate', 'location',
+          'targetGroup', 'status', 'notes', 'entries', 'createdBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'eventType', 'eventDate', 'location',
+          'targetGroup', 'status', 'notes', 'entries', 'selectedPlayerIds', 'createdBy',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.eventType in ['turnamen', 'pertandingan', 'ujicoba']
+        && data.eventDate is string && data.eventDate.size() <= 30
+        && data.location is string && data.location.size() <= 160
+        && data.targetGroup in ['all', 'putra', 'putri', 'gk']
+        && data.status in ['draft', 'final']
+        && data.notes is string && data.notes.size() <= 600
+        && data.entries is list && data.entries.size() <= 60 && (data.entries.size() == 0 || isValidTeamSelectionEntry(data.entries[0]))
+        && (!('selectedPlayerIds' in data) || isStringList(data.selectedPlayerIds, 60))
+        && data.createdBy is string && data.createdBy.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidNotification(data) {
       return data.keys().hasAll(['id', 'targetRole', 'type', 'title', 'message', 'readBy', 'createdAt'])
         && data.keys().hasOnly(['id', 'targetRole', 'targetPlayerId', 'type', 'title', 'message', 'readBy', 'createdAt'])
         && isValidId(data.id)
         && data.targetRole in ['all', 'player', 'coach', 'admin']
         && (!('targetPlayerId' in data) || data.targetPlayerId == null || (data.targetPlayerId is string && data.targetPlayerId.size() <= 128))
-        && data.type in ['jadwal', 'absensi', 'fut_update', 'pengumuman', 'raport']
+        && data.type in ['jadwal', 'absensi', 'fut_update', 'pengumuman', 'raport', 'seleksi']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
         && isStringList(data.readBy, 200)
@@ -671,6 +730,49 @@ service cloud.firestore {
           || (isCoach() && (myCoachSpecialty() != 'gk' || (('targetGroup' in existing()) && existing().targetGroup == 'gk')))
         )
         && isValidId(programId);
+    }
+
+    match /teamSelections/{selectionId} {
+      allow get: if isValidId(selectionId) && (
+        isAdmin()
+        || isCoach()
+        || (isPlayer() && 'selectedPlayerIds' in existing() && myPlayerId() in existing().selectedPlayerIds)
+      );
+      allow list: if isAdmin()
+        || isCoach()
+        || (isPlayer() && myPlayerId() in resource.data.selectedPlayerIds);
+      allow create: if (
+          isAdmin()
+          || (isCoach() && myCoachSpecialty() == 'all')
+          || (isCoach() && myCoachSpecialty() in ['putra', 'asisten_putra'] && incoming().targetGroup == 'putra')
+          || (isCoach() && myCoachSpecialty() in ['putri', 'asisten_putri'] && incoming().targetGroup == 'putri')
+          || (isCoach() && myCoachSpecialty() == 'gk' && incoming().targetGroup == 'gk')
+        )
+        && isValidId(selectionId)
+        && isValidTeamSelection(incoming())
+        && incoming().id == selectionId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if (
+          isAdmin()
+          || (isCoach() && myCoachSpecialty() == 'all')
+          || (isCoach() && myCoachSpecialty() in ['putra', 'asisten_putra'] && existing().targetGroup == 'putra' && incoming().targetGroup == 'putra')
+          || (isCoach() && myCoachSpecialty() in ['putri', 'asisten_putri'] && existing().targetGroup == 'putri' && incoming().targetGroup == 'putri')
+          || (isCoach() && myCoachSpecialty() == 'gk' && existing().targetGroup == 'gk' && incoming().targetGroup == 'gk')
+        )
+        && isValidId(selectionId)
+        && isValidTeamSelection(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if (
+          isAdmin()
+          || (isCoach() && myCoachSpecialty() == 'all')
+          || (isCoach() && myCoachSpecialty() in ['putra', 'asisten_putra'] && existing().targetGroup == 'putra')
+          || (isCoach() && myCoachSpecialty() in ['putri', 'asisten_putri'] && existing().targetGroup == 'putri')
+          || (isCoach() && myCoachSpecialty() == 'gk' && existing().targetGroup == 'gk')
+        )
+        && isValidId(selectionId);
     }
 
     match /attendance/{attId} {

@@ -35,6 +35,7 @@ import {
   deleteTrainingProgram,
   generateAiProgramDraft,
 } from '../lib/firestoreStore';
+import { getFutAttributesByGroup } from '../lib/futAttributes';
 
 interface TrainingProgramStudioProps {
   programs: TrainingProgram[];
@@ -56,15 +57,6 @@ const PHASES: DrillPhase[] = [
   'Game Situasional',
   'Pendinginan',
 ];
-
-const GK_ATTR_LABELS: Record<'pac' | 'sho' | 'pas' | 'dri' | 'def' | 'phy', string> = {
-  pac: 'DIV',
-  sho: 'HAN',
-  pas: 'KIC',
-  dri: 'REF',
-  def: 'SPD',
-  phy: 'POS',
-};
 
 const GK_DEFAULT_DRILLS: TrainingDrill[] = [
   {
@@ -146,6 +138,13 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
     canManageTeamSchedules(role, coachSpecialty) || canManageGkSchedules(role, coachSpecialty);
   const defaultTargetGroup: ScheduleTargetGroup = isGkCoach ? 'gk' : coachTeamScope(coachSpecialty);
 
+  const outAttrMeta = getFutAttributesByGroup(false, clubSettings);
+  const gkAttrMeta = getFutAttributesByGroup(true, clubSettings);
+  const activeAttrCodesText = (isGkCoach ? gkAttrMeta : outAttrMeta).map((a) => a.code).join(', ');
+  const defaultTargetAttrs = isGkCoach
+    ? [gkAttrMeta[3]?.code || 'REF', gkAttrMeta[5]?.code || 'POS']
+    : [outAttrMeta[2]?.code || 'PAS', outAttrMeta[3]?.code || 'DRI'];
+
   const [mode, setMode] = useState<'list' | 'ai' | 'manual'>('list');
   const [programFilter, setProgramFilter] = useState<'all' | 'gk'>(isGkCoach ? 'gk' : 'all');
   const [expandedId, setExpandedId] = useState<string | null>(programs[0]?.id || null);
@@ -153,7 +152,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
   // AI Form state
   const [aiGoal, setAiGoal] = useState(
     isGkCoach
-      ? 'Tingkatkan atribut terendah penjaga gawang (DIV, HAN, KIC, REF, SPD, POS) secara berkelanjutan'
+      ? `Tingkatkan atribut terendah penjaga gawang (${gkAttrMeta.map((a) => a.code).join(', ')}) secara berkelanjutan`
       : 'Tingkatkan atribut terendah skuad secara berkelanjutan'
   );
   const [aiLevel, setAiLevel] = useState<'Dasar' | 'Menengah' | 'Kompetitif'>('Menengah');
@@ -164,7 +163,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
   // Program Draft / Manual Editor state
   const [title, setTitle] = useState('');
   const [focusArea, setFocusArea] = useState('');
-  const [targetAttributes, setTargetAttributes] = useState<string[]>(isGkCoach ? ['REF', 'POS'] : ['PAS', 'DRI']);
+  const [targetAttributes, setTargetAttributes] = useState<string[]>(defaultTargetAttrs);
   const [targetGroup, setTargetGroup] = useState<ScheduleTargetGroup>(defaultTargetGroup);
   const [level, setLevel] = useState<'Dasar' | 'Menengah' | 'Kompetitif'>('Menengah');
   const [durationMinutes, setDurationMinutes] = useState(isGkCoach ? 95 : 120);
@@ -202,10 +201,10 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
       : activeBase;
     const pool = active.length > 0 ? active : players;
     if (pool.length === 0) return null;
-    const keys = ['pac', 'sho', 'pas', 'dri', 'def', 'phy'] as const;
-    const avgs = keys.map((k) => ({
-      key: isGkCoach ? GK_ATTR_LABELS[k] : k.toUpperCase(),
-      val: Math.round(pool.reduce((s, p) => s + p.stats[k], 0) / pool.length),
+    const activeList = isGkCoach ? gkAttrMeta : outAttrMeta;
+    const avgs = activeList.map((a) => ({
+      key: a.code,
+      val: Math.round(pool.reduce((s, p) => s + p.stats[a.key], 0) / pool.length),
     }));
     avgs.sort((a, b) => a.val - b.val);
     return avgs;
@@ -348,7 +347,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
               setFocusArea('');
               setObjective('');
               setProgressionNote('');
-              setTargetAttributes(isGkCoach ? ['REF', 'POS'] : ['PAS', 'DRI']);
+              setTargetAttributes(defaultTargetAttrs);
               setTargetGroup(defaultTargetGroup);
               setEquipment(
                 isGkCoach
@@ -429,8 +428,8 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
             </h3>
             <p className="text-xs text-slate-500 mt-1">
               {isGkCoach
-                ? `AI membaca profil statistik kiper (DIV, HAN, KIC, REF, SPD, POS), evaluasi terakhir, serta ${programs.length} program sebelumnya untuk menyusun drill khusus Penjaga Gawang.`
-                : `AI membaca statistik FUT seluruh pemain, evaluasi pertandingan terakhir, serta ${programs.length} program latihan sebelumnya agar materi berkesinambungan dengan standar kepelatihan profesional.`}
+                ? `AI membaca profil statistik kiper (${activeAttrCodesText}), evaluasi terakhir, serta ${programs.length} program sebelumnya untuk menyusun drill khusus Penjaga Gawang.`
+                : `AI membaca statistik FUT seluruh pemain (${activeAttrCodesText}), evaluasi pertandingan terakhir, serta ${programs.length} program latihan sebelumnya agar materi berkesinambungan dengan standar kepelatihan profesional.`}
             </p>
           </div>
 
@@ -439,10 +438,10 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
             <div className="flex flex-wrap gap-2">
               {(isGkCoach
                 ? [
-                    'Tingkatkan atribut terendah penjaga gawang (DIV, HAN, KIC, REF, SPD, POS) secara berkelanjutan',
+                    `Tingkatkan atribut terendah penjaga gawang (${activeAttrCodesText}) secara berkelanjutan`,
                     'Teknik dasar diving, split save 1v1, dan penutupan sudut sempit',
                     'Reaksi refleks jarak dekat, handling bola atas, dan tangkapan rendah',
-                    'Distribusi bola cepat lemparan jauh & akurasi tendangan kiper (KIC)',
+                    `Distribusi bola cepat lemparan jauh & akurasi tendangan kiper (${gkAttrMeta[2]?.code || 'KIC'})`,
                   ]
                 : [
                     'Tingkatkan atribut terendah skuad secara berkelanjutan',
@@ -619,21 +618,21 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {isGkCoach ? 'Target Atribut Kiper (FUT GK)' : 'Target Atribut FUT'}
+                {isGkCoach || targetGroup === 'gk' ? 'Target Atribut Kiper (FUT GK)' : 'Target Atribut FUT'}
               </label>
               <div className="flex flex-wrap gap-2">
-                {(isGkCoach
-                  ? ['DIV', 'HAN', 'KIC', 'REF', 'SPD', 'POS']
-                  : ['PAC', 'SHO', 'PAS', 'DRI', 'DEF', 'PHY']
-                ).map((attr) => {
-                  const selected = targetAttributes.includes(attr);
+                {(isGkCoach || targetGroup === 'gk' ? gkAttrMeta : outAttrMeta).map((attr) => {
+                  const selected = targetAttributes.includes(attr.code);
                   return (
                     <button
-                      key={attr}
+                      key={attr.key}
                       type="button"
+                      title={attr.label}
                       onClick={() =>
                         setTargetAttributes((prev) =>
-                          prev.includes(attr) ? prev.filter((x) => x !== attr) : [...prev, attr]
+                          prev.includes(attr.code)
+                            ? prev.filter((x) => x !== attr.code)
+                            : [...prev, attr.code]
                         )
                       }
                       className={`px-3 py-1.5 rounded-lg border text-xs font-mono font-bold ${
@@ -642,7 +641,7 @@ export const TrainingProgramStudio: React.FC<TrainingProgramStudioProps> = ({
                           : 'bg-white text-slate-600 border-slate-300'
                       }`}
                     >
-                      {attr}
+                      {attr.code}
                     </button>
                   );
                 })}
